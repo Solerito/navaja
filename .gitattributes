@@ -1,0 +1,9 @@
+# Finales de línea LF en todo el texto, también en Windows
+* text=auto eol=lf
+
+# Binarios: sin conversión ni diff de texto
+*.pdf binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary

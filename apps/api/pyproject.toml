@@ -1,0 +1,35 @@
+[project]
+name = "navaja-api"
+version = "0.1.0"
+description = "Servidor de Navaja: herramientas de PDF que se ejecutan en el servidor"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.162.4",
+    "uvicorn>=0.54.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.15,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.4",
+]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+# E/W: estilo, F: errores, I: orden de imports, UP: sintaxis moderna,
+# B: fallos habituales, SIM: simplificaciones.
+select = ["E", "W", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# importlib: permite archivos de prueba con el mismo nombre en subcarpetas.
+addopts = ["--import-mode=importlib"]
