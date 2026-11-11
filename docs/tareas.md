@@ -1,14 +1,14 @@
 # Tareas
 
-Una rama por tarea (`tarea/NN-nombre`). Las horas son una estimación de trabajo equivalente de una persona. El diseño está en `docs/arquitectura.md`.
+Una rama y un pull request por tarea (`tarea/NN-nombre`). Las horas son una estimación de trabajo equivalente de una persona. El diseño está en `docs/arquitectura.md`.
 
-Estados: pendiente, en curso, hecha (falta fusionar), fusionada.
+Estados: pendiente, en curso, en revisión (pull request abierto), fusionada.
 
 ## Fase 0: cimientos
 
 | N.º | Tarea | Horas | Estado |
 |---|---|---|---|
-| 01 | Skills aprobadas, subagentes, `CLAUDE.md`, documentación inicial | 2 | hecha (falta fusionar) |
+| 01 | Skills aprobadas, subagentes, `CLAUDE.md`, documentación inicial | 2 | en revisión |
 | 02 | Estructura del repo, Biome, Ruff, Vitest, pytest, licencia AGPL | 3 | pendiente |
 | 03 | Contrato y registro de herramientas en web y servidor, con una herramienta de ejemplo que pasa las pruebas de contrato | 4 | pendiente |
 | 04 | Interfaz base: inicio con tarjetas, página genérica de herramienta, zona de subida, etiquetas de privacidad, textos en `es.ts`, móvil primero | 5 | pendiente |

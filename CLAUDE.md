@@ -11,7 +11,9 @@ El diseño y sus motivos están en `docs/arquitectura.md`; las tareas, en `docs/
 - Cada herramienta es una carpeta que cumple un contrato común y se apunta en un registro. Añadir o quitar una no toca las demás.
 
 ## Reglas de trabajo
-- Ramas: una por tarea, `tarea/NN-nombre`. Los agentes hacen commit en su rama. Nadie más que Unai fusiona a `main` ni hace push.
+- Ramas: una por tarea, `tarea/NN-nombre`. El coordinador (la sesión principal de Claude) hace los commits, sube la rama y abre el pull request contra `main`. Los subagentes no hacen commit ni push.
+- `main` solo cambia fusionando un pull request, y lo fusiona Unai. Nunca se hace push directo a `main` ni push forzado.
+- Cada pull request explica qué se ha hecho, cómo probarlo a mano y qué queda abierto.
 - Una dependencia que no esté en el plan no se añade sin preguntarle a Unai.
 - Nada que toque el homelab o secretos sin que Unai lo lance o lo apruebe.
 - Interfaz solo en español; todos los textos visibles en `apps/web/src/textos/es.ts`.
@@ -32,7 +34,7 @@ En el README, la web y cualquier archivo del repo no aparecen datos personales d
 Están en `.claude/skills/` y se instalaron tras leer todos sus archivos y consultar las auditorías de skills.sh. Antes de instalar otra, se repite esa revisión completa: fuente y auditorías, lectura de todos los archivos sin ejecutar nada, y descarte ante cualquier señal rara. `skills-lock.json` guarda de dónde viene cada una.
 
 ## Subagentes
-En `.claude/agents/`: `implementador`, `revisor`, `probador`, `guardian` y `documentador`. Flujo de cada tarea: implementador → revisor y probador en paralelo (y guardián si toca servidor, Docker o datos) → correcciones (dos rondas como máximo) → documentador → comprobación completa y commit en la rama → Unai revisa y fusiona.
+En `.claude/agents/`: `implementador`, `revisor`, `probador`, `guardian` y `documentador`. Flujo de cada tarea: implementador → revisor y probador en paralelo (y guardián si toca servidor, Docker o datos) → correcciones (dos rondas como máximo) → documentador → comprobación completa, commit, push de la rama y pull request → Unai revisa y fusiona el pull request.
 
 ## Comandos
 Se rellenan al montar cada parte (tarea 2 en adelante).
