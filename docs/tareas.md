@@ -8,8 +8,8 @@ Estados: pendiente, en curso, en revisión (pull request abierto), fusionada.
 
 | N.º | Tarea | Horas | Estado |
 |---|---|---|---|
-| 01 | Skills aprobadas, subagentes, `CLAUDE.md`, documentación inicial | 2 | en revisión |
-| 02 | Estructura del repo, Biome, Ruff, Vitest, pytest, licencia AGPL | 3 | pendiente |
+| 01 | Skills aprobadas, subagentes, `CLAUDE.md`, documentación inicial | 2 | fusionada |
+| 02 | Estructura del repo, Biome, Ruff, Vitest, pytest, licencia AGPL | 3 | en revisión |
 | 03 | Contrato y registro de herramientas en web y servidor, con una herramienta de ejemplo que pasa las pruebas de contrato | 4 | pendiente |
 | 04 | Interfaz base: inicio con tarjetas, página genérica de herramienta, zona de subida, etiquetas de privacidad, textos en `es.ts`, móvil primero | 5 | pendiente |
 | 05 | Docker: Dockerfiles, compose con Caddy, comprobaciones de salud, usuario sin privilegios | 3 | pendiente |
@@ -72,5 +72,22 @@ Antes de publicar: informe del guardián sin hallazgos graves; un `.exe` renombr
 
 ## Abierto
 
-- En el equipo de desarrollo no hay Docker instalado (sí WSL). Hace falta para comprobar la tarea 05 en local.
-- Las skills `playwright-best-practices` y `vitest` pasaron las auditorías pero no se leyeron enteras; no están instaladas. Se pueden revisar al llegar a las pruebas.
+Decisión pendiente de Unai:
+- Cambiar `httpx` por `httpx2` en las dependencias de desarrollo de la API. El cliente de pruebas de Starlette avisa de que `httpx` está obsoleto; `httpx2` es su sucesor oficial.
+
+Para la tarea 04 (interfaz base):
+- Probar componentes necesita `jsdom` o `happy-dom` y `@testing-library/react`, que son dependencias nuevas.
+- Con `cacheComponents`, el registro de herramientas no puede estar vacío y un id desconocido se rechaza con `notFound()`.
+
+Para la tarea 05 (Docker):
+- En el equipo de desarrollo no hay Docker instalado (sí WSL). Hace falta para comprobar los contenedores en local.
+- Página de error en español en Caddy: el HTML estático del error 500 que genera Next sale en inglés y no se puede sustituir.
+- `output: "standalone"` en la configuración de Next y un `.dockerignore` por aplicación.
+- `NEXT_TELEMETRY_DISABLED=1` en la imagen y en la CI.
+- La misma serie de uv en la imagen que en local.
+
+Para la tarea 09 (sistema de trabajos):
+- Los registros de acceso de uvicorn escriben la ruta y la consulta completas. Hay que desactivarlos o sustituirlos antes de que haya herramientas.
+
+Skills:
+- `playwright-best-practices` y `vitest` pasaron las auditorías pero no se leyeron enteras; no están instaladas. Se pueden revisar al llegar a las pruebas.

@@ -37,4 +37,20 @@ Están en `.claude/skills/` y se instalaron tras leer todos sus archivos y consu
 En `.claude/agents/`: `implementador`, `revisor`, `probador`, `guardian` y `documentador`. Flujo de cada tarea: implementador → revisor y probador en paralelo (y guardián si toca servidor, Docker o datos) → correcciones (dos rondas como máximo) → documentador → comprobación completa, commit, push de la rama y pull request → Unai revisa y fusiona el pull request.
 
 ## Comandos
-Se rellenan al montar cada parte (tarea 2 en adelante).
+Web, desde `apps/web` (Node 24 o superior):
+- `npm ci`: instalar dependencias.
+- `npm run dev`: servidor de desarrollo.
+- `npm run verificar`: comprobación completa (lint, tipos, build y pruebas, en ese orden). Es la que hay que pasar antes de un commit.
+- Por separado: `npm run lint`, `npm run format` (arregla formato e imports), `npm run typecheck`, `npm test`, `npm run build`, `npm run start`.
+
+API, desde `apps/api` (Python 3.13 con uv):
+- `uv sync`: instalar dependencias.
+- `uv run uvicorn navaja_api.main:app --reload`: servidor de desarrollo.
+- `uv run ruff check .`, `uv run ruff format --check .` y `uv run pytest`: comprobación completa.
+
+## Convenciones de este repo
+- La prueba `src/privacidad/sin-terceros.test.ts` revisa el HTML y el CSS del build y falla si cargan algo de otro dominio. Sin build se salta en local y falla si la variable `CI` está definida; por eso se usa `npm run verificar`.
+- La documentación automática de FastAPI (`/docs`, `/redoc`, `/openapi.json`) está desactivada a propósito: carga recursos de terceros. No se reactiva.
+- Hay un solo `.gitignore`, el de la raíz. Biome lo lee con `vcs.root` en `apps/web/biome.json`.
+- En `apps/web/src/textos/es.ts`, cada texto es una cadena o una función que devuelve una cadena (para textos con parámetros).
+- Finales de línea LF en todo el repo (`.gitattributes`).

@@ -1,1 +1,38 @@
-# navaja
+# Navaja
+
+Caja de herramientas de PDF: una web en español y sin cuentas donde subes un PDF, eliges una herramienta y descargas el resultado. Lo que se pueda procesar en el navegador no sale de tu equipo.
+
+## Estado
+
+En construcción. Por ahora solo está montada la base del proyecto; todavía no hay ninguna herramienta de PDF. El avance está en [`docs/tareas.md`](docs/tareas.md) y el diseño en [`docs/arquitectura.md`](docs/arquitectura.md).
+
+Las primeras herramientas previstas son unir PDF, comprimir y convertir PDF a Markdown.
+
+## Ejecutar en local
+
+Web (Node 24 o superior):
+
+```bash
+cd apps/web
+npm ci
+npm run dev
+```
+
+API (Python 3.13 y [uv](https://docs.astral.sh/uv/)):
+
+```bash
+cd apps/api
+uv sync
+uv run uvicorn navaja_api.main:app --reload
+```
+
+Comprobaciones:
+
+```bash
+cd apps/web && npm run verificar
+cd apps/api && uv run ruff check . && uv run ruff format --check . && uv run pytest
+```
+
+## Licencia
+
+[AGPL-3.0](LICENSE).
