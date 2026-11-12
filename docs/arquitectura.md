@@ -20,6 +20,11 @@ Cada herramienta es una carpeta con la misma forma:
 
 Un registro lista las herramientas activas y una única página genérica (`/herramientas/[id]`) pinta siempre el mismo flujo: subir → opciones → procesar → descargar. Añadir una herramienta es crear una carpeta y apuntarla en el registro. El servidor sigue el mismo patrón en Python.
 
+Lo esencial del contrato:
+- Una herramienta nunca se llama directamente: todo pasa por `ejecutarHerramienta` (web) o `ejecutar_herramienta` (servidor), que valida el número de archivos, el tamaño y la cabecera `%PDF-` antes de ejecutar, y comprueba el resultado después.
+- La ficha no lleva textos: el nombre, la descripción y los mensajes de error salen de `textos/es.ts`, para que la interfaz esté en un solo sitio.
+- Los valores de `donde` y los códigos de error son los mismos en los dos lados, en kebab-case, para que la web pueda traducir lo que mande el servidor.
+
 ## Dónde se ejecuta cada herramienta
 
 | Herramienta | Dónde | Motor |
@@ -39,7 +44,10 @@ Fase 2: dividir, extraer y rotar (navegador), marca de agua (navegador), OCR en 
 
 ## Privacidad
 
-- Cada herramienta lleva una etiqueta: «Se procesa en tu navegador», «Se procesa en el servidor y se borra al terminar» o «Se envía a un servicio externo de IA».
+- Cada herramienta lleva una de estas etiquetas, según dónde se procese:
+  - «Se procesa en tu navegador. El archivo no sale de tu equipo.»
+  - «Se procesa en nuestro servidor. El archivo y el resultado se borran al descargarlo o, como mucho, a los 15 minutos.»
+  - «Se envía a un servicio externo de IA.»
 - El modo Preciso exige marcar una casilla de consentimiento.
 - Los registros solo guardan herramienta, tamaño, páginas, duración y resultado.
 - Sin analítica, sin cookies y sin recursos de terceros.

@@ -9,8 +9,8 @@ Estados: pendiente, en curso, en revisión (pull request abierto), fusionada.
 | N.º | Tarea | Horas | Estado |
 |---|---|---|---|
 | 01 | Skills aprobadas, subagentes, `CLAUDE.md`, documentación inicial | 2 | fusionada |
-| 02 | Estructura del repo, Biome, Ruff, Vitest, pytest, licencia AGPL | 3 | en revisión |
-| 03 | Contrato y registro de herramientas en web y servidor, con una herramienta de ejemplo que pasa las pruebas de contrato | 4 | pendiente |
+| 02 | Estructura del repo, Biome, Ruff, Vitest, pytest, licencia AGPL | 3 | fusionada |
+| 03 | Contrato y registro de herramientas en web y servidor, con una herramienta de ejemplo que pasa las pruebas de contrato | 4 | en revisión |
 | 04 | Interfaz base: inicio con tarjetas, página genérica de herramienta, zona de subida, etiquetas de privacidad, textos en `es.ts`, móvil primero | 5 | pendiente |
 | 05 | Docker: Dockerfiles, compose con Caddy, comprobaciones de salud, usuario sin privilegios | 3 | pendiente |
 | 06 | CI en GitHub Actions: lint, tipos, pruebas y construcción de imágenes | 2 | pendiente |
@@ -74,6 +74,7 @@ Antes de publicar: informe del guardián sin hallazgos graves; un `.exe` renombr
 
 Decisión pendiente de Unai:
 - Cambiar `httpx` por `httpx2` en las dependencias de desarrollo de la API. El cliente de pruebas de Starlette avisa de que `httpx` está obsoleto; `httpx2` es su sucesor oficial.
+- Declarar o no `pydantic` como dependencia directa en `apps/api/pyproject.toml`. El código la usa directamente, pero hoy solo llega a través de FastAPI.
 
 Para la tarea 04 (interfaz base):
 - Probar componentes necesita `jsdom` o `happy-dom` y `@testing-library/react`, que son dependencias nuevas.
@@ -88,6 +89,17 @@ Para la tarea 05 (Docker):
 
 Para la tarea 09 (sistema de trabajos):
 - Los registros de acceso de uvicorn escriben la ruta y la consulta completas. Hay que desactivarlos o sustituirlos antes de que haya herramientas.
+- Validar las opciones desde un `dict` dentro de `ejecutar_herramienta`, sin registrar el `ValidationError`, que incluye los valores recibidos.
+- Guardar las entradas en la carpeta del trabajo con nombres generados por el servidor.
+- Poner `TMPDIR` en la carpeta del trabajo dentro del proceso aparte, para que ningún temporal acabe fuera de ella.
+- Cortar el tamaño durante la subida, no al terminarla, y poner un tope total por trabajo.
+- Borrar la carpeta del trabajo en cuanto falle, sin esperar a los 15 minutos.
+- Servir las descargas con `Content-Disposition: attachment` y `X-Content-Type-Options: nosniff`.
+- En la web, traducir el `donde` y los códigos de error que mande el servidor sin aceptar valores desconocidos.
+- No exponer ninguna herramienta real antes de que se cuenten las páginas (tarea 11). Hoy se validan el número de archivos, el tamaño y la cabecera `%PDF-`, pero no las páginas: llegan con pdf-lib en la web (tareas 07 y 08) y con pikepdf en el servidor (tarea 11).
+
+Para la tarea 17 (consentimiento del modo Preciso):
+- La etiqueta de IA debe decir qué se envía y a quién, cuando se sepa.
 
 Skills:
 - `playwright-best-practices` y `vitest` pasaron las auditorías pero no se leyeron enteras; no están instaladas. Se pueden revisar al llegar a las pruebas.
