@@ -1,0 +1,71 @@
+"""Fixtures comunes: PDF de prueba escritos a mano y carpeta del trabajo."""
+
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+_OBJETOS = (
+    b"<< /Type /Catalog /Pages 2 0 R >>",
+    b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>",
+)
+
+
+def _construir(relleno: int) -> bytes:
+    """PDF mínimo de una página con `relleno` bytes de comentario tras la cabecera."""
+    partes = bytearray(b"%PDF-1.4\n")
+    if relleno == 1:
+        partes += b"\n"
+    elif relleno >= 2:
+        # Se rellena al principio para que startxref siga cerca del final.
+        partes += b"%" + b"x" * (relleno - 2) + b"\n"
+    offsets = []
+    for numero, objeto in enumerate(_OBJETOS, start=1):
+        offsets.append(len(partes))
+        partes += b"%d 0 obj\n%s\nendobj\n" % (numero, objeto)
+    inicio_xref = len(partes)
+    partes += b"xref\n0 %d\n0000000000 65535 f \n" % (len(_OBJETOS) + 1)
+    for offset in offsets:
+        partes += b"%010d 00000 n \n" % offset
+    partes += b"trailer\n<< /Size %d /Root 1 0 R >>\n" % (len(_OBJETOS) + 1)
+    partes += b"startxref\n%d\n%%%%EOF\n" % inicio_xref
+    return bytes(partes)
+
+
+def bytes_de_pdf(tamano: int | None = None) -> bytes:
+    """Bytes de un PDF válido; con `tamano`, exactamente de ese tamaño."""
+    minimo = _construir(0)
+    if tamano is None:
+        return minimo
+    if tamano < len(minimo):
+        raise ValueError(f"El PDF de prueba ocupa al menos {len(minimo)} bytes.")
+    # El número de startxref puede ganar una cifra al rellenar: se ajusta a la baja.
+    relleno = tamano - len(minimo)
+    datos = _construir(relleno)
+    while len(datos) > tamano:
+        relleno -= 1
+        datos = _construir(relleno)
+    # Como mucho falta un byte: un salto de línea al final sigue siendo válido.
+    return datos + b"\n" * (tamano - len(datos))
+
+
+@pytest.fixture
+def pdf_de_prueba(tmp_path: Path) -> Callable[..., Path]:
+    """Devuelve una función que escribe un PDF de prueba en `tmp_path/entrada`."""
+    carpeta = tmp_path / "entrada"
+    carpeta.mkdir()
+
+    def crear(nombre: str = "prueba.pdf", tamano: int | None = None) -> Path:
+        ruta = carpeta / nombre
+        ruta.write_bytes(bytes_de_pdf(tamano))
+        return ruta
+
+    return crear
+
+
+@pytest.fixture
+def carpeta_trabajo(tmp_path: Path) -> Path:
+    carpeta = tmp_path / "trabajo"
+    carpeta.mkdir()
+    return carpeta

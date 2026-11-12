@@ -54,3 +54,6 @@ API, desde `apps/api` (Python 3.13 con uv):
 - Hay un solo `.gitignore`, el de la raíz. Biome lo lee con `vcs.root` en `apps/web/biome.json`.
 - En `apps/web/src/textos/es.ts`, cada texto es una cadena o una función que devuelve una cadena (para textos con parámetros).
 - Finales de línea LF en todo el repo (`.gitattributes`).
+- Las herramientas solo se ejecutan con `ejecutarHerramienta` / `ejecutar_herramienta`. Los códigos de error y de `donde` van en kebab-case en los dos lados.
+- Una herramienta nueva necesita su entrada en `textos.herramientas`; sin ella no compila.
+- pytest usa `--import-mode=importlib`: las pruebas no pueden importar `conftest.py`, solo usar sus fixtures.
