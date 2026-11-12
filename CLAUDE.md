@@ -57,3 +57,8 @@ API, desde `apps/api` (Python 3.13 con uv):
 - Las herramientas solo se ejecutan con `ejecutarHerramienta` / `ejecutar_herramienta`. Los códigos de error y de `donde` van en kebab-case en los dos lados.
 - Una herramienta nueva necesita su entrada en `textos.herramientas`; sin ella no compila.
 - pytest usa `--import-mode=importlib`: las pruebas no pueden importar `conftest.py`, solo usar sus fixtures.
+- Las pruebas de componentes usan happy-dom con `// @vitest-environment happy-dom` al principio de cada archivo; el resto se ejecuta en `node`.
+- Las páginas dinámicas que salen del registro llevan `ensureStatic = "navigation"`, porque `dynamicParams = false` no es compatible con `cacheComponents`.
+- Con `cacheComponents`, Next oculta las páginas con `<Activity>` en vez de desmontarlas: un componente con estado del usuario lo deja a cero en la limpieza de un `useLayoutEffect`.
+- El título de la pestaña sale de la plantilla `textos.sitio.plantillaTitulo` en `layout.tsx`; cada página da solo su parte.
+- La prueba `src/textos/sin-textos-sueltos.test.ts` falla si hay texto visible fuera de `es.ts`.

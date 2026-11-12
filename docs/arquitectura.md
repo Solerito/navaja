@@ -87,8 +87,8 @@ La IP real del visitante solo se acepta de la cabecera del proxy de confianza cu
 ```
 apps/web/src/app/                 inicio, /herramientas/[id], /privacidad
 apps/web/src/herramientas/        contrato.ts, registro.ts y una carpeta por herramienta
-apps/web/src/componentes/         zona de subida, lista de archivos, progreso, etiqueta de privacidad
-apps/web/src/lib/cliente-api.ts   crear trabajo, consultar estado, descargar
+apps/web/src/componentes/         tarjeta, flujo de la herramienta, zona de subida, lista de archivos, progreso, etiqueta de privacidad
+apps/web/src/lib/                 formato.ts (tamaños legibles) y cliente-api.ts (crear trabajo, consultar estado, descargar)
 apps/web/src/textos/es.ts         todos los textos de la interfaz
 apps/web/e2e/                     pruebas con Playwright
 apps/api/src/navaja_api/          main.py, config.py

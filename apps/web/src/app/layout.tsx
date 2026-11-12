@@ -4,7 +4,10 @@ import { textos } from "@/textos/es";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: textos.sitio.nombre,
+  title: {
+    default: textos.sitio.nombre,
+    template: textos.sitio.plantillaTitulo,
+  },
   description: textos.sitio.descripcion,
 };
 

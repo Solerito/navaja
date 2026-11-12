@@ -1,1 +1,106 @@
 @import "tailwindcss";
+
+/*
+ * Paleta de acero frío con el rojo de las cachas de una navaja como único
+ * acento (marca y foco). Los tres colores de privacidad distinguen dónde se
+ * procesa cada herramienta. Todo con fuentes del sistema: nada de otro dominio.
+ */
+@theme {
+  --color-papel: #f4f6f8;
+  --color-superficie: #ffffff;
+  --color-tinta: #17202b;
+  --color-acero: #4d5866;
+  --color-linea: #d3d9e0;
+  --color-filo: #b3202a;
+
+  --color-navegador: #1d6b45;
+  --color-navegador-fondo: #e6f2eb;
+  --color-servidor: #24568a;
+  --color-servidor-fondo: #e5eef7;
+  --color-ia: #8a4b00;
+  --color-ia-fondo: #f7ede0;
+
+  --color-error: #a01c25;
+  --color-error-fondo: #fbeaea;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-papel: #12171d;
+    --color-superficie: #1a2129;
+    --color-tinta: #e7ecf1;
+    --color-acero: #a3aeba;
+    --color-linea: #2f3a46;
+    --color-filo: #f0646c;
+
+    --color-navegador: #79d0a2;
+    --color-navegador-fondo: #173026;
+    --color-servidor: #93bdeb;
+    --color-servidor-fondo: #172738;
+    --color-ia: #e8b06a;
+    --color-ia-fondo: #33240f;
+
+    --color-error: #ff9aa0;
+    --color-error-fondo: #3a1719;
+  }
+}
+
+@layer base {
+  html {
+    color-scheme: light dark;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    background-color: var(--color-papel);
+    color: var(--color-tinta);
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-filo);
+    outline-offset: 2px;
+  }
+}
+
+/* Botones con objetivo táctil de 48 px como mínimo. */
+@utility boton {
+  display: inline-flex;
+  min-height: 3rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 0.5rem;
+  padding-inline: 1.25rem;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+
+  &:disabled,
+  &[aria-disabled="true"] {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+}
+
+@utility boton-principal {
+  background-color: var(--color-tinta);
+  color: var(--color-papel);
+
+  &:hover:not(:disabled) {
+    background-color: color-mix(
+      in oklab,
+      var(--color-tinta) 85%,
+      var(--color-filo)
+    );
+  }
+}
+
+@utility boton-secundario {
+  border: 1px solid var(--color-linea);
+  background-color: var(--color-superficie);
+  color: var(--color-tinta);
+
+  &:hover:not(:disabled) {
+    border-color: var(--color-acero);
+  }
+}
