@@ -96,6 +96,22 @@ async function empiezaComoPdf(archivo: Blob): Promise<boolean> {
   );
 }
 
+/**
+ * Reglas de un solo archivo: tamaño y cabecera `%PDF-`. Lanza `ErrorHerramienta`
+ * si alguna falla. La zona de subida la usa para avisar en cuanto se elige.
+ */
+export async function validarArchivo(
+  ficha: Ficha,
+  archivo: File,
+): Promise<void> {
+  if (archivo.size > ficha.limites.tamanoMaximoBytes) {
+    throw new ErrorHerramienta("demasiado-grande");
+  }
+  if (!(await empiezaComoPdf(archivo))) {
+    throw new ErrorHerramienta("no-es-pdf");
+  }
+}
+
 /** Reglas comunes a todas las herramientas. Lanza `ErrorHerramienta` si alguna falla. */
 export async function validarEntrada(
   ficha: Ficha,
@@ -109,12 +125,7 @@ export async function validarEntrada(
     throw new ErrorHerramienta("demasiados-archivos");
   }
   for (const archivo of archivos) {
-    if (archivo.size > ficha.limites.tamanoMaximoBytes) {
-      throw new ErrorHerramienta("demasiado-grande");
-    }
-    if (!(await empiezaComoPdf(archivo))) {
-      throw new ErrorHerramienta("no-es-pdf");
-    }
+    await validarArchivo(ficha, archivo);
   }
   // Las páginas y los PDF protegidos se comprueban con pdf-lib en las tareas 07 y 08.
 }

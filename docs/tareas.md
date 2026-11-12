@@ -10,8 +10,8 @@ Estados: pendiente, en curso, en revisión (pull request abierto), fusionada.
 |---|---|---|---|
 | 01 | Skills aprobadas, subagentes, `CLAUDE.md`, documentación inicial | 2 | fusionada |
 | 02 | Estructura del repo, Biome, Ruff, Vitest, pytest, licencia AGPL | 3 | fusionada |
-| 03 | Contrato y registro de herramientas en web y servidor, con una herramienta de ejemplo que pasa las pruebas de contrato | 4 | en revisión |
-| 04 | Interfaz base: inicio con tarjetas, página genérica de herramienta, zona de subida, etiquetas de privacidad, textos en `es.ts`, móvil primero | 5 | pendiente |
+| 03 | Contrato y registro de herramientas en web y servidor, con una herramienta de ejemplo que pasa las pruebas de contrato | 4 | fusionada |
+| 04 | Interfaz base: inicio con tarjetas, página genérica de herramienta, zona de subida, etiquetas de privacidad, textos en `es.ts`, móvil primero | 5 | en revisión |
 | 05 | Docker: Dockerfiles, compose con Caddy, comprobaciones de salud, usuario sin privilegios | 3 | pendiente |
 | 06 | CI en GitHub Actions: lint, tipos, pruebas y construcción de imágenes | 2 | pendiente |
 
@@ -76,16 +76,20 @@ Decisión pendiente de Unai:
 - Cambiar `httpx` por `httpx2` en las dependencias de desarrollo de la API. El cliente de pruebas de Starlette avisa de que `httpx` está obsoleto; `httpx2` es su sucesor oficial.
 - Declarar o no `pydantic` como dependencia directa en `apps/api/pyproject.toml`. El código la usa directamente, pero hoy solo llega a través de FastAPI.
 
-Para la tarea 04 (interfaz base):
-- Probar componentes necesita `jsdom` o `happy-dom` y `@testing-library/react`, que son dependencias nuevas.
-- Con `cacheComponents`, el registro de herramientas no puede estar vacío y un id desconocido se rechaza con `notFound()`.
+Sin tarea asignada:
+- El 404 de un id desconocido es la página de error vacía de Next (`__next_error__`). Sin JavaScript sale en blanco y sin `<title>`.
+- Cuando exista `/privacidad`, la etiqueta de privacidad debe enlazar a esa página.
 
 Para la tarea 05 (Docker):
+- Cada URL inventada bajo `/herramientas/*` hace que Next escriba unos 5 archivos en `.next/server/route-cache`, sin límite. Puede llenar el disco. Hay que decidir cómo se limita y qué hace Next con un sistema de archivos de solo lectura. Una opción sin documentar, `experimental.isrFlushToDisk: false`, deja esa caché solo en memoria, con el límite de `cacheMaxMemorySize`.
 - En el equipo de desarrollo no hay Docker instalado (sí WSL). Hace falta para comprobar los contenedores en local.
 - Página de error en español en Caddy: el HTML estático del error 500 que genera Next sale en inglés y no se puede sustituir.
 - `output: "standalone"` en la configuración de Next y un `.dockerignore` por aplicación.
 - `NEXT_TELEMETRY_DISABLED=1` en la imagen y en la CI.
 - La misma serie de uv en la imagen que en local.
+
+Para las tareas 07 y 09 (primeras herramientas):
+- `FlujoHerramienta` importa el registro en el navegador. Cada herramienta debe cargar sus dependencias pesadas con `await import(...)` dentro de `ejecutar`, para que no lleguen a todas las páginas.
 
 Para la tarea 09 (sistema de trabajos):
 - Los registros de acceso de uvicorn escriben la ruta y la consulta completas. Hay que desactivarlos o sustituirlos antes de que haya herramientas.
@@ -100,6 +104,14 @@ Para la tarea 09 (sistema de trabajos):
 
 Para la tarea 17 (consentimiento del modo Preciso):
 - La etiqueta de IA debe decir qué se envía y a quién, cuando se sepa.
+
+Para la tarea 18 (cabeceras de seguridad):
+- La CSP debe incluir `connect-src 'self'` y `form-action 'self'`.
+
+Para la tarea 19 (extremo a extremo y accesibilidad):
+- Revisar la interfaz a 360 px y con un lector de pantalla real.
+- Comprobar en una navegación real con `<Link>` que el flujo vuelve a cero al ocultarse con `<Activity>`.
+- «Procesando…» puede leerse dos veces: recibe el foco y también lo anuncia la región de estado.
 
 Skills:
 - `playwright-best-practices` y `vitest` pasaron las auditorías pero no se leyeron enteras; no están instaladas. Se pueden revisar al llegar a las pruebas.

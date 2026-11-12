@@ -3,7 +3,7 @@ import Link from "next/link";
 import { textos } from "@/textos/es";
 
 export const metadata: Metadata = {
-  title: `${textos.noEncontrada.titulo} · ${textos.sitio.nombre}`,
+  title: textos.noEncontrada.titulo,
 };
 
 export default function NoEncontrada() {

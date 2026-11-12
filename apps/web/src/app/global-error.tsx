@@ -11,7 +11,13 @@ export default function ErrorGlobal({ retry }: { retry: () => void }) {
   return (
     <html lang="es">
       <body>
-        <title>{`${textos.errorGlobal.titulo} · ${textos.sitio.nombre}`}</title>
+        {/* Sin diseño raíz no hay `metadata`: la plantilla se aplica a mano. */}
+        <title>
+          {textos.sitio.plantillaTitulo.replace(
+            "%s",
+            textos.errorGlobal.titulo,
+          )}
+        </title>
         <main className="mx-auto flex min-h-dvh max-w-2xl flex-col justify-center gap-4 px-6">
           <h1 className="font-semibold text-4xl tracking-tight">
             {textos.errorGlobal.titulo}
