@@ -11,8 +11,8 @@ Estados: pendiente, en curso, en revisión (pull request abierto), fusionada.
 | 01 | Skills aprobadas, subagentes, `CLAUDE.md`, documentación inicial | 2 | fusionada |
 | 02 | Estructura del repo, Biome, Ruff, Vitest, pytest, licencia AGPL | 3 | fusionada |
 | 03 | Contrato y registro de herramientas en web y servidor, con una herramienta de ejemplo que pasa las pruebas de contrato | 4 | fusionada |
-| 04 | Interfaz base: inicio con tarjetas, página genérica de herramienta, zona de subida, etiquetas de privacidad, textos en `es.ts`, móvil primero | 5 | en revisión |
-| 05 | Docker: Dockerfiles, compose con Caddy, comprobaciones de salud, usuario sin privilegios | 3 | pendiente |
+| 04 | Interfaz base: inicio con tarjetas, página genérica de herramienta, zona de subida, etiquetas de privacidad, textos en `es.ts`, móvil primero | 5 | fusionada |
+| 05 | Docker: Dockerfiles, compose con Caddy, comprobaciones de salud, usuario sin privilegios | 3 | en revisión |
 | 06 | CI en GitHub Actions: lint, tipos, pruebas y construcción de imágenes | 2 | pendiente |
 
 Se cierra cuando: `docker compose up` levanta los tres contenedores sanos, la web carga en local, la herramienta de ejemplo pasa las pruebas de contrato y la CI sale en verde.
@@ -79,20 +79,27 @@ Decisión pendiente de Unai:
 Sin tarea asignada:
 - El 404 de un id desconocido es la página de error vacía de Next (`__next_error__`). Sin JavaScript sale en blanco y sin `<title>`.
 - Cuando exista `/privacidad`, la etiqueta de privacidad debe enlazar a esa página.
+- Una URL con `%` mal formado (`/herramientas/%ZZ`) da 500 en Next en vez de 400 o 404. Detrás de Caddy sale la página de error con el 500.
+- Si algún día hay acciones de servidor, la sustitución de los 5xx de la web en Caddy debe limitarse a respuestas `Content-Type: text/html`.
+- Opcional: borrar npm, npx y corepack de la imagen final de la web, que no los usa.
 
-Para la tarea 05 (Docker):
-- Cada URL inventada bajo `/herramientas/*` hace que Next escriba unos 5 archivos en `.next/server/route-cache`, sin límite. Puede llenar el disco. Hay que decidir cómo se limita y qué hace Next con un sistema de archivos de solo lectura. Una opción sin documentar, `experimental.isrFlushToDisk: false`, deja esa caché solo en memoria, con el límite de `cacheMaxMemorySize`.
-- En el equipo de desarrollo no hay Docker instalado (sí WSL). Hace falta para comprobar los contenedores en local.
-- Página de error en español en Caddy: el HTML estático del error 500 que genera Next sale en inglés y no se puede sustituir.
-- `output: "standalone"` en la configuración de Next y un `.dockerignore` por aplicación.
-- `NEXT_TELEMETRY_DISABLED=1` en la imagen y en la CI.
-- La misma serie de uv en la imagen que en local.
+Para cerrar la fase 0 (los contenedores no se han construido ni levantado: en el equipo de desarrollo no hay Docker):
+- Comprobar en una máquina con Docker, desde `infra/`: `docker compose up --build` levanta los tres contenedores sanos; la web carga en http://127.0.0.1:8080; `docker compose run --rm --no-deps proxy caddy validate --config /etc/caddy/Caddyfile` pasa; con `web` o `api` parados sale la página de error en español (con GET, HEAD y POST); una ruta de más de 512 caracteres da 414, y `/_next/image` da 404.
+
+Para la tarea 06 (CI):
+- `NEXT_TELEMETRY_DISABLED=1` en la CI (en la imagen ya está).
+- Construir las dos imágenes en la CI. Sirve también para comprobar los Dockerfiles, que nadie ha construido aún.
+- Fijar por digest las imágenes base (sobre todo `ghcr.io/astral-sh/uv` y `caddy`), junto con Dependabot para Docker.
+- Cuadrar la convención de etiquetas de GHCR con `NAVAJA_ETIQUETA`, que en producción es obligatoria (el ejemplo de `infra/.env.example` es `sha-0123456`).
 
 Para las tareas 07 y 09 (primeras herramientas):
 - `FlujoHerramienta` importa el registro en el navegador. Cada herramienta debe cargar sus dependencias pesadas con `await import(...)` dentro de `ejecutar`, para que no lleguen a todas las páginas.
 
 Para la tarea 09 (sistema de trabajos):
-- Los registros de acceso de uvicorn escriben la ruta y la consulta completas. Hay que desactivarlos o sustituirlos antes de que haya herramientas.
+- Los registros de acceso de uvicorn escriben la ruta y la consulta completas. En la imagen ya van desactivados (`--no-access-log`); el servidor de desarrollo los sigue escribiendo. Si se sustituyen por un registro propio, solo con lo permitido.
+- Leer la carpeta de los trabajos de `NAVAJA_CARPETA_TRABAJOS`. El nombre ya está fijado en `infra/compose.yaml` (un tmpfs `/trabajos` de 512 MB), pero el código aún no lo lee.
+- Starlette guarda en `/tmp` las subidas de más de 1 MB cuando se usa `UploadFile` o `request.form()`, y en el contenedor `/tmp` es un tmpfs de 16 MB. La subida debe escribirse directamente en la carpeta del trabajo (o con `TMPDIR` dentro de `/trabajos`).
+- Como defensa extra, `request_body { max_size ... }` en el `handle /api/*` de Caddy.
 - Validar las opciones desde un `dict` dentro de `ejecutar_herramienta`, sin registrar el `ValidationError`, que incluye los valores recibidos.
 - Guardar las entradas en la carpeta del trabajo con nombres generados por el servidor.
 - Poner `TMPDIR` en la carpeta del trabajo dentro del proceso aparte, para que ningún temporal acabe fuera de ella.
@@ -102,16 +109,25 @@ Para la tarea 09 (sistema de trabajos):
 - En la web, traducir el `donde` y los códigos de error que mande el servidor sin aceptar valores desconocidos.
 - No exponer ninguna herramienta real antes de que se cuenten las páginas (tarea 11). Hoy se validan el número de archivos, el tamaño y la cabecera `%PDF-`, pero no las páginas: llegan con pdf-lib en la web (tareas 07 y 08) y con pikepdf en el servidor (tarea 11).
 
+Para la tarea 16 (proveedor de IA):
+- La red `interna` tiene `internal: true`: hoy ningún contenedor sale a internet. El modo Preciso necesitará una red de salida solo para `api`, sin quitar `internal` a la interna.
+
 Para la tarea 17 (consentimiento del modo Preciso):
 - La etiqueta de IA debe decir qué se envía y a quién, cuando se sepa.
 
-Para la tarea 18 (cabeceras de seguridad):
+Para la tarea 18 (límites y cabeceras de seguridad):
 - La CSP debe incluir `connect-src 'self'` y `form-action 'self'`.
+- Next guarda en un `Map` sin límite (`SharedCacheControls`) una entrada por cada ruta distinta: unos 0,6 KB con rutas cortas, más con rutas largas (Caddy corta en 512 caracteres). Con muchísimas URL inventadas bajo `/herramientas/*`, la web puede agotar sus 512 MB y reiniciarse. Opciones: rechazar los ids que no están en el registro antes de que Next pinte (un `src/proxy.ts` que reescriba a una ruta fija, que además arregla el 404 en blanco apuntado arriba) y límites por IP también para la web.
+- Caddy pasa `CF-Connecting-IP` y `X-Real-IP` tal como llegan. Hace falta una red propia para el conector del túnel y el proxy, `trusted_proxies` con el conector y `client_ip_headers CF-Connecting-IP`. En uvicorn, nunca `--forwarded-allow-ips '*'`.
 
 Para la tarea 19 (extremo a extremo y accesibilidad):
 - Revisar la interfaz a 360 px y con un lector de pantalla real.
 - Comprobar en una navegación real con `<Link>` que el flujo vuelve a cero al ocultarse con `<Activity>`.
 - «Procesando…» puede leerse dos veces: recibe el foco y también lo anuncia la región de estado.
+
+Para la tarea 21 (despliegue):
+- Comprobar que `docker info` no avisa de que falta el límite de swap y que `memory.swap.max` del contenedor de la API vale 0. Si el kernel no cuenta la swap, Docker ignora `memswap_limit` y el tmpfs de los trabajos podría acabar en la swap.
+- `docker.service` hereda `LimitCORE=infinity`; por eso compose pone `ulimits core: 0`. Comprobar que dentro de los contenedores `ulimit -c` da 0.
 
 Skills:
 - `playwright-best-practices` y `vitest` pasaron las auditorías pero no se leyeron enteras; no están instaladas. Se pueden revisar al llegar a las pruebas.

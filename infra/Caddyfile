@@ -1,0 +1,92 @@
+# Proxy de Navaja: `/api/*` va a la API y todo lo demás a la web.
+
+{
+	# El TLS lo pone el túnel: sin certificados ni redirección a HTTPS.
+	auto_https off
+	# Sin API de administración (escucharía en el puerto 2019) ni copia de la
+	# configuración en disco.
+	admin off
+	persist_config off
+	# Sin registros de acceso: no hay ninguna directiva `log` en los sitios.
+	# Además, solo errores: algunos avisos de Caddy (por ejemplo, una descarga
+	# cortada a medias) incluyen la petición con su URI y su consulta. Los
+	# errores que atiende `handle_errors` se registran en nivel DEBUG.
+	log {
+		level ERROR
+	}
+	servers {
+		# Línea de petición más cabeceras, como el tope de Node (16 KiB). Por
+		# defecto Go admite 1 MB. Lo que pase de ahí recibe un 431 de Go.
+		max_header_size 16KiB
+	}
+}
+
+# Página de error en español con el código de estado del argumento.
+# `method GET`: `file_server` solo sirve GET y HEAD fuera de `handle_errors`,
+# y un POST que falle daría 405 en vez de la página. En `handle_errors` acepta
+# cualquier método, así que allí no cambia nada. Con HEAD, Go no envía el
+# cuerpo aunque el método pase a GET: mira el de la petición original.
+(pagina_error) {
+	header Cache-Control "no-store"
+	method GET
+	root * /srv/errores
+	rewrite * /error.html
+	file_server {
+		status {args[0]}
+	}
+}
+
+# Puerto alto: se escucha sin root y sin la capacidad NET_BIND_SERVICE.
+:8080 {
+	# `route` mantiene el orden escrito: los filtros van antes que los servicios.
+	route {
+		# Rutas de más de 512 caracteres: no hay ninguna legítima, y cada URL
+		# distinta ocupa memoria en Next. `(?s)` para que `.` cuente también los
+		# saltos de línea (`%0A`). RE2 admite repeticiones de hasta 1000.
+		@larga path_regexp (?s)^.{512}
+		error @larga 414
+
+		# Optimizador de imágenes de Next: no se usa (`images.unoptimized` en
+		# next.config.ts) y con él activo escribía en el registro la URL que
+		# mandara el visitante. No llega a la web. Prefijo sin barra, como lo
+		# compara Next (`/_next/image...`); Caddy lo compara sin mayúsculas.
+		@imagen path /_next/image*
+		respond @imagen 404
+
+		handle /api/* {
+			# Los 5xx de la API pasan tal cual: son JSON y la web los interpreta.
+			reverse_proxy api:8000
+		}
+
+		handle {
+			reverse_proxy web:3000 {
+				# La página de error 500 de Next es HTML estático en inglés y no se
+				# puede sustituir desde Next: se cambia por la página en español.
+				# `handle_errors` no sirve aquí porque solo salta con errores del
+				# propio Caddy, no con respuestas del servicio.
+				@fallo status 5xx
+				handle_response @fallo {
+					import pagina_error {rp.status_code}
+				}
+			}
+		}
+	}
+
+	# Errores del propio Caddy: un servicio caído (502) o una ruta larga (414).
+	handle_errors {
+		handle /api/* {
+			# La API habla JSON: sin página HTML, solo el código de estado.
+			header Cache-Control "no-store"
+			respond "" {err.status_code}
+		}
+		handle {
+			import pagina_error {err.status_code}
+		}
+	}
+}
+
+# Comprobación de salud del contenedor: solo escucha dentro de él.
+:8081 {
+	bind 127.0.0.1
+	respond "ok" 200
+}

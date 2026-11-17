@@ -1,0 +1,69 @@
+<!doctype html>
+<!--
+  Página de error del proxy (Caddy). Sustituye a los 5xx de la web (el HTML
+  estático de Next sale en inglés) y a los errores del propio Caddy, como el
+  servicio caído. Dice lo mismo que `apps/web/src/app/global-error.tsx`, con
+  los textos de `textos.errorGlobal` en `apps/web/src/textos/es.ts`: si cambian
+  allí, hay que cambiarlos aquí. Estilos en línea y nada de otros dominios.
+-->
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>Algo ha fallado · Navaja</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --papel: #f4f6f8;
+        --tinta: #17202b;
+        --filo: #b3202a;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --papel: #12171d;
+          --tinta: #e7ecf1;
+          --filo: #f0646c;
+        }
+      }
+      *, *::before, *::after { box-sizing: border-box; }
+      html { -webkit-text-size-adjust: 100%; }
+      body {
+        margin: 0;
+        background-color: var(--papel);
+        color: var(--tinta);
+        font-family: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+        line-height: 1.5;
+      }
+      main {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 1rem;
+        max-width: 42rem;
+        min-height: 100vh;
+        min-height: 100dvh;
+        margin-inline: auto;
+        padding-inline: 1.5rem;
+      }
+      h1, p { margin: 0; }
+      h1 {
+        font-size: 2.25rem;
+        line-height: 2.5rem;
+        font-weight: 600;
+        letter-spacing: -0.025em;
+      }
+      .descripcion { font-size: 1.125rem; line-height: 1.75rem; }
+      a { color: inherit; text-decoration: underline; }
+      :focus-visible { outline: 3px solid var(--filo); outline-offset: 2px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Algo ha fallado</h1>
+      <p class="descripcion">Ha ocurrido un error inesperado.</p>
+      <!-- Sin JavaScript: un enlace vacío vuelve a pedir la misma dirección. -->
+      <p><a href="">Volver a intentarlo</a></p>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,23 @@
+# Producción: docker compose -f compose.yaml -f compose.prod.yaml up -d
+# Imágenes de GHCR (no se construye en el servidor) y ningún puerto publicado:
+# se entra solo por el túnel, que llega al proxy por una red externa.
+# Las variables se leen de `infra/.env` (ver `.env.example`).
+
+services:
+  proxy:
+    restart: unless-stopped
+    networks: [interna, tunel]
+
+  web:
+    image: ghcr.io/solerito/navaja-web:${NAVAJA_ETIQUETA:?Falta NAVAJA_ETIQUETA, la etiqueta de las imágenes}
+    restart: unless-stopped
+
+  api:
+    image: ghcr.io/solerito/navaja-api:${NAVAJA_ETIQUETA:?Falta NAVAJA_ETIQUETA, la etiqueta de las imágenes}
+    restart: unless-stopped
+
+networks:
+  # Red del túnel, creada fuera de este proyecto. Su nombre no va en el repo.
+  tunel:
+    external: true
+    name: ${NAVAJA_RED_TUNEL:?Falta NAVAJA_RED_TUNEL, el nombre de la red del túnel}
