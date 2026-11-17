@@ -1,0 +1,183 @@
+# CI de Navaja: lint, tipos, pruebas y build de la web y de la API; construye
+# las imágenes y comprueba los contenedores con compose; en `main`, publica en
+# GHCR las mismas imágenes que acaba de comprobar.
+#
+# Seguridad de la cadena:
+# - Permisos mínimos: solo lectura del repo; `packages: write` solo en el job
+#   que publica, que solo corre con un push a `main`.
+# - Acciones oficiales fijadas por el SHA completo del commit, con la versión
+#   en un comentario. Dependabot las actualiza (`.github/dependabot.yml`).
+# - Sin `pull_request_target` y sin expresiones `${{ }}` dentro de `run:`: los
+#   valores llegan por variables de entorno.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# En un pull request, un push nuevo cancela la ejecución anterior. En `main`
+# cada commit tiene su grupo (su SHA) y ninguna ejecución cancela a otra.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/web
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # La misma versión exacta de Node que en `apps/web/Dockerfile`.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.3
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Instalar dependencias
+        run: npm ci --no-audit --no-fund
+      # Lint, tipos, build y pruebas. Con `CI` definida (GitHub la pone), la
+      # prueba `sin-terceros` exige el build, que `verificar` hace antes.
+      - name: Comprobación completa
+        run: npm run verificar
+
+  api:
+    name: API
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/api
+    # El mismo Python que la imagen (`apps/api/Dockerfile`). uv 0.12.15 no
+    # sabe descargar esa versión: la instala setup-python y uv la usa sin
+    # descargar otra, como en la imagen.
+    env:
+      UV_PYTHON: 3.13.18
+      UV_PYTHON_DOWNLOADS: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: 3.13.18
+      # La misma versión exacta de uv que en `apps/api/Dockerfile`, con el
+      # sha256 de `uv-x86_64-unknown-linux-gnu.tar.gz` de esa versión.
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: 0.12.15
+          checksum: f97935763c04be3e692460a7aaeaaab8fc3b78fcf8b389da820b38ae7423a638
+          enable-cache: true
+          cache-dependency-glob: apps/api/uv.lock
+      # `--locked`: falla si `uv.lock` no cuadra con `pyproject.toml`.
+      - name: Instalar dependencias
+        run: uv sync --locked
+      - name: Lint
+        run: uv run ruff check .
+      - name: Formato
+        run: uv run ruff format --check .
+      - name: Pruebas
+        run: uv run pytest
+
+  # En los pull requests: construye y comprueba las imágenes, sin publicar.
+  # En `main` lo hace `publicar` antes de publicar.
+  contenedores:
+    name: Contenedores
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Local y producción. Los valores de producción son los del ejemplo:
+      # solo se comprueba que los archivos encajan, no se levanta nada.
+      - name: Validar compose
+        run: |
+          docker compose config --quiet
+          NAVAJA_ETIQUETA=sha-0123456 NAVAJA_RED_TUNEL=red-del-tunel \
+            docker compose -f compose.yaml -f compose.prod.yaml config --quiet
+      # El modo local (con `compose.override.yaml`): construye las dos imágenes
+      # con el constructor del propio Docker y espera a que los tres
+      # contenedores estén sanos.
+      - name: Construir y levantar
+        run: docker compose up --build --wait --wait-timeout 180
+      - name: Comprobar a través del proxy
+        run: bash ../.github/scripts/comprobar-contenedores.sh
+      - name: Registros de los contenedores
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Bajar los contenedores
+        if: always()
+        run: docker compose down --volumes --remove-orphans
+
+  # Solo con un push a `main`. Repite lo de `contenedores` y publica las
+  # imágenes que acaba de comprobar, sin volver a construirlas.
+  publicar:
+    name: Publicar imágenes
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [web, api]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validar compose
+        run: |
+          docker compose config --quiet
+          NAVAJA_ETIQUETA=sha-0123456 NAVAJA_RED_TUNEL=red-del-tunel \
+            docker compose -f compose.yaml -f compose.prod.yaml config --quiet
+      - name: Construir y levantar
+        run: docker compose up --build --wait --wait-timeout 180
+      - name: Comprobar a través del proxy
+        run: bash ../.github/scripts/comprobar-contenedores.sh
+      - name: Registros de los contenedores
+        if: failure()
+        run: docker compose logs --no-color
+      # Quita los contenedores; las imágenes siguen en el Docker del runner.
+      - name: Bajar los contenedores
+        if: always()
+        run: docker compose down --volumes --remove-orphans
+      # `sha-` y los 7 primeros caracteres del commit, como `NAVAJA_ETIQUETA`
+      # en `infra/.env.example`. Sin `latest`: producción fija la etiqueta.
+      - name: Calcular la etiqueta
+        id: etiqueta
+        run: echo "etiqueta=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # De las imágenes locales de `compose.override.yaml` a los nombres de
+      # `compose.prod.yaml`.
+      - name: Publicar las imágenes
+        env:
+          ETIQUETA: ${{ steps.etiqueta.outputs.etiqueta }}
+        run: |
+          set -euo pipefail
+          docker tag navaja-web:local "ghcr.io/solerito/navaja-web:$ETIQUETA"
+          docker push "ghcr.io/solerito/navaja-web:$ETIQUETA"
+          docker tag navaja-api:local "ghcr.io/solerito/navaja-api:$ETIQUETA"
+          docker push "ghcr.io/solerito/navaja-api:$ETIQUETA"

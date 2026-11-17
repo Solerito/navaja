@@ -13,7 +13,7 @@ Estados: pendiente, en curso, en revisión (pull request abierto), fusionada.
 | 03 | Contrato y registro de herramientas en web y servidor, con una herramienta de ejemplo que pasa las pruebas de contrato | 4 | fusionada |
 | 04 | Interfaz base: inicio con tarjetas, página genérica de herramienta, zona de subida, etiquetas de privacidad, textos en `es.ts`, móvil primero | 5 | fusionada |
 | 05 | Docker: Dockerfiles, compose con Caddy, comprobaciones de salud, usuario sin privilegios | 3 | en revisión |
-| 06 | CI en GitHub Actions: lint, tipos, pruebas y construcción de imágenes | 2 | pendiente |
+| 06 | CI en GitHub Actions: lint, tipos, pruebas y construcción de imágenes | 2 | en revisión |
 
 Se cierra cuando: `docker compose up` levanta los tres contenedores sanos, la web carga en local, la herramienta de ejemplo pasa las pruebas de contrato y la CI sale en verde.
 
@@ -83,14 +83,16 @@ Sin tarea asignada:
 - Si algún día hay acciones de servidor, la sustitución de los 5xx de la web en Caddy debe limitarse a respuestas `Content-Type: text/html`.
 - Opcional: borrar npm, npx y corepack de la imagen final de la web, que no los usa.
 
-Para cerrar la fase 0 (los contenedores no se han construido ni levantado: en el equipo de desarrollo no hay Docker):
-- Comprobar en una máquina con Docker, desde `infra/`: `docker compose up --build` levanta los tres contenedores sanos; la web carga en http://127.0.0.1:8080; `docker compose run --rm --no-deps proxy caddy validate --config /etc/caddy/Caddyfile` pasa; con `web` o `api` parados sale la página de error en español (con GET, HEAD y POST); una ruta de más de 512 caracteres da 414, y `/_next/image` da 404.
+Para cerrar la fase 0 (los contenedores aún no se han construido ni levantado: en el equipo de desarrollo no hay Docker):
+- Que los tres contenedores arranquen sanos; la web cargue en http://127.0.0.1:8080; el Caddyfile sea válido; con `web` o `api` parados salga la página de error en español (con GET, HEAD y POST); una ruta de más de 512 caracteres dé 414, y `/_next/image` dé 404. Ahora lo comprueba la CI en cada pull request (job Contenedores) con `.github/scripts/comprobar-contenedores.sh`. En una máquina con Docker se puede lanzar el mismo script tras `docker compose up --build --wait` desde `infra/`.
 
-Para la tarea 06 (CI):
-- `NEXT_TELEMETRY_DISABLED=1` en la CI (en la imagen ya está).
-- Construir las dos imágenes en la CI. Sirve también para comprobar los Dockerfiles, que nadie ha construido aún.
-- Fijar por digest las imágenes base (sobre todo `ghcr.io/astral-sh/uv` y `caddy`), junto con Dependabot para Docker.
-- Cuadrar la convención de etiquetas de GHCR con `NAVAJA_ETIQUETA`, que en producción es obligatoria (el ejemplo de `infra/.env.example` es `sha-0123456`).
+Para después de la tarea 06 (CI):
+- Todo lo de Docker y GHCR se comprobará por primera vez cuando corra la CI: la construcción de las imágenes, el script de los contenedores y la publicación en GHCR (el primer push a `main`).
+- Visibilidad de los paquetes de GHCR. Nacen privados. Recomendación: hacerlos públicos tras la primera publicación, para que el servidor descargue las imágenes sin guardar ningún secreto.
+- Reglas de la rama `main` en GitHub: exigir pull request y que pasen los checks Web, API y Contenedores; bloquear el push forzado; y activar «Require approval for all external contributors» para que la CI no corra sin permiso con pull requests de desconocidos.
+- Decidir si se añaden npm y uv a Dependabot. Hoy solo vigila las imágenes base, la imagen de Caddy y las acciones.
+- Solo se publica la imagen amd64. Si el servidor fuera ARM, habría que construir también esa arquitectura.
+- Confirmar la licencia de las imágenes: la etiqueta OCI dice `AGPL-3.0-only`. Si se prefiere `AGPL-3.0-or-later`, hay que cambiarla en los dos Dockerfile (las pruebas aceptan las dos).
 
 Para las tareas 07 y 09 (primeras herramientas):
 - `FlujoHerramienta` importa el registro en el navegador. Cada herramienta debe cargar sus dependencias pesadas con `await import(...)` dentro de `ejecutar`, para que no lleguen a todas las páginas.

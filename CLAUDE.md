@@ -49,9 +49,12 @@ API, desde `apps/api` (Python 3.13 con uv):
 - `uv run uvicorn navaja_api.main:app --reload`: servidor de desarrollo.
 - `uv run ruff check .`, `uv run ruff format --check .` y `uv run pytest`: comprobación completa.
 
-Docker, desde `infra/` (aún sin comprobar: en el equipo de desarrollo no hay Docker):
+Docker, desde `infra/` (en el equipo de desarrollo no hay Docker; lo comprueba la CI):
 - `docker compose up --build`: local. Construye las dos imágenes desde el repo (Compose añade `compose.override.yaml`) y publica solo el proxy, en http://127.0.0.1:8080.
+- `bash ../.github/scripts/comprobar-contenedores.sh`: tras `docker compose up --build --wait`, comprueba los contenedores a través del proxy (salud, 414, 502 con la web o la API paradas). Deja `web` y `api` parados; luego, `docker compose down`.
 - `docker compose -f compose.yaml -f compose.prod.yaml up -d`: producción, con las imágenes de GHCR y sin puertos publicados. Necesita `infra/.env`, copiado de `.env.example` (`NAVAJA_ETIQUETA` y `NAVAJA_RED_TUNEL`).
+
+CI, en `.github/workflows/ci.yml`: `Web` (`npm run verificar`) y `API` (ruff y pytest) siempre; `Contenedores` (compose y el script de arriba) solo en pull requests; `Publicar imágenes` solo con push a `main`: repite lo de Contenedores y sube a GHCR esas mismas imágenes con la etiqueta `sha-` y 7 caracteres del commit.
 
 ## Convenciones de este repo
 - La prueba `src/privacidad/sin-terceros.test.ts` revisa el HTML y el CSS del build y falla si cargan algo de otro dominio. Sin build se salta en local y falla si la variable `CI` está definida; por eso se usa `npm run verificar`.
@@ -71,3 +74,6 @@ Docker, desde `infra/` (aún sin comprobar: en el equipo de desarrollo no hay Do
 - Los contenedores tienen el disco de solo lectura: lo que haya que escribir va a un tmpfs declarado en compose. Next no escribe en disco gracias a `experimental.isrFlushToDisk: false` en `next.config.ts` (ver `docs/decisiones/0001-cache-de-next-solo-en-memoria.md`); no se quita.
 - `infra/errores/error.html` repite los textos de `textos.errorGlobal`. `src/textos/pagina-error-proxy.test.ts` falla si dejan de coincidir.
 - `src/infraestructura.test.ts` (web) y `tests/test_imagen.py` (API) fijan sin Docker el endurecimiento de compose, Caddy y las imágenes. Un cambio en `infra/` o en un Dockerfile se hace junto con sus pruebas.
+- Las acciones de la CI van fijadas por SHA completo y las imágenes base (también Caddy) por etiqueta y digest, sin `# syntax=` en los Dockerfile; las pruebas lo exigen (ver `docs/decisiones/0003-publicar-las-imagenes-comprobadas.md`).
+- Node, Python y uv tienen la misma versión exacta en los Dockerfile y en `ci.yml`, y las pruebas lo exigen. Un pull request de Dependabot que cambie una de ellas en un Dockerfile necesita el mismo cambio en `ci.yml` (con uv, también el `checksum`).
+- `ci.yml` se escribe en el YAML sencillo que las pruebas saben leer: claves sin comillas, sin mapeos de flujo (`{ ... }`) y sin `${{ }}` dentro de `run:` (los valores van por `env:`). Solo puede haber ese workflow: las pruebas no leerían otro.

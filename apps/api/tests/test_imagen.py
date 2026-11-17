@@ -30,8 +30,8 @@ COMPOSE = API.parents[1] / "infra" / "compose.yaml"
 NOMBRE = "informe-reservado-ñ-7731.pdf"
 
 
-def _instrucciones_etapa_final() -> list[tuple[str, str]]:
-    """Instrucciones (nombre, argumentos) de la última etapa del Dockerfile."""
+def _instrucciones() -> list[tuple[str, str]]:
+    """Instrucciones (nombre, argumentos) del Dockerfile, con las líneas `\\` unidas."""
     texto = DOCKERFILE.read_text(encoding="utf-8")
     sin_comentarios = "\n".join(
         linea for linea in texto.splitlines() if not linea.lstrip().startswith("#")
@@ -42,6 +42,12 @@ def _instrucciones_etapa_final() -> list[tuple[str, str]]:
         if linea.strip():
             nombre, _, argumentos = linea.strip().partition(" ")
             instrucciones.append((nombre.upper(), argumentos.strip()))
+    return instrucciones
+
+
+def _instrucciones_etapa_final() -> list[tuple[str, str]]:
+    """Instrucciones (nombre, argumentos) de la última etapa del Dockerfile."""
+    instrucciones = _instrucciones()
     ultimo_from = max(i for i, (nombre, _) in enumerate(instrucciones) if nombre == "FROM")
     return instrucciones[ultimo_from:]
 
@@ -190,3 +196,63 @@ def test_uv_sync_exige_que_el_lock_este_al_dia() -> None:
         assert "--locked" in orden
         assert "--frozen" not in orden
         assert "--no-dev" in orden
+
+
+def _imagenes_from() -> list[str]:
+    """Imágenes de las líneas FROM del Dockerfile, sin las que son etapas previas."""
+    etapas: set[str] = set()
+    imagenes = []
+    for linea in DOCKERFILE.read_text("utf-8").splitlines():
+        coincidencia = re.match(
+            r"\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", linea, re.IGNORECASE
+        )
+        if not coincidencia:
+            continue
+        imagen, etapa = coincidencia.groups()
+        if imagen.lower() not in etapas:
+            imagenes.append(imagen)
+        if etapa:
+            etapas.add(etapa.lower())
+    return imagenes
+
+
+def test_las_imagenes_base_llevan_etiqueta_y_digest() -> None:
+    # La etiqueta para leerla y el digest para fijar la imagen exacta.
+    imagenes = _imagenes_from()
+    assert any(imagen.startswith("ghcr.io/astral-sh/uv:") for imagen in imagenes)
+    for imagen in imagenes:
+        assert re.fullmatch(r"[^\s@]+:[^\s@]+@sha256:[0-9a-f]{64}", imagen), imagen
+
+
+def test_copy_from_y_mount_from_solo_usan_etapas_anteriores() -> None:
+    # Una imagen en `COPY --from=` o en `RUN --mount=...,from=` no pasaría por
+    # las líneas FROM: ni digest comprobado ni Dependabot. Los indicadores
+    # pueden ir en cualquier orden (`COPY --link --from=`) y partidos con `\`.
+    etapas: set[str] = set()
+    origenes = []
+    for nombre, argumentos in _instrucciones():
+        if nombre == "FROM":
+            if etapa := re.search(r"\sAS\s+(\S+)$", argumentos, re.IGNORECASE):
+                etapas.add(etapa.group(1).lower())
+            continue
+        patron = r"--mount=\S*?\bfrom=([^,\s]+)" if nombre == "RUN" else r"--from=(\S+)"
+        for origen in re.findall(patron, argumentos, re.IGNORECASE):
+            origenes.append(origen)
+            assert origen.lower() in etapas, origen
+    assert origenes
+
+
+def test_sin_directiva_syntax() -> None:
+    # `# syntax=` descargaría al construir un frontend de BuildKit sin fijar.
+    texto = DOCKERFILE.read_text("utf-8")
+    assert not re.search(r"^\s*#\s*syntax\s*=", texto, re.IGNORECASE | re.MULTILINE)
+
+
+def test_la_etapa_final_lleva_el_origen_y_la_licencia_del_repo() -> None:
+    etiquetas = " ".join(arg for nombre, arg in _instrucciones_etapa_final() if nombre == "LABEL")
+    assert 'org.opencontainers.image.source="https://github.com/Solerito/navaja"' in etiquetas
+    licencia = re.search(r'org\.opencontainers\.image\.licenses="([^"]+)"', etiquetas)
+    assert licencia
+    assert re.fullmatch(r"AGPL-3\.0-(only|or-later)", licencia.group(1))
+    texto_licencia = (API.parents[1] / "LICENSE").read_text("utf-8")
+    assert re.search(r"GNU AFFERO GENERAL PUBLIC LICENSE\s+Version 3,", texto_licencia)

@@ -35,6 +35,8 @@ cd apps/web && npm run verificar
 cd apps/api && uv run ruff check . && uv run ruff format --check . && uv run pytest
 ```
 
+En cada pull request, la CI de GitHub Actions lanza estas mismas comprobaciones, construye las dos imágenes y prueba los contenedores a través del proxy. Al fusionar en `main`, repite la construcción y la prueba de los contenedores y publica en GHCR las imágenes que acaba de comprobar ([por qué así](docs/decisiones/0003-publicar-las-imagenes-comprobadas.md)).
+
 ## Licencia
 
 [AGPL-3.0](LICENSE).
