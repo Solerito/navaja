@@ -1,0 +1,22 @@
+# Local: Compose lo carga solo con `docker compose up` desde `infra/`.
+# Construye las imágenes desde el repo y publica solo el proxy, y solo en este
+# equipo: http://127.0.0.1:8080
+
+services:
+  proxy:
+    ports:
+      # Siempre con 127.0.0.1 delante: sin él Docker escucharía en 0.0.0.0.
+      - "127.0.0.1:8080:8080"
+    networks: [interna, local]
+
+  web:
+    build: ../apps/web
+    image: navaja-web:local
+
+  api:
+    build: ../apps/api
+    image: navaja-api:local
+
+networks:
+  # La red interna no permite publicar puertos; el proxy entra por esta.
+  local: {}

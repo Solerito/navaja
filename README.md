@@ -26,6 +26,8 @@ uv sync
 uv run uvicorn navaja_api.main:app --reload
 ```
 
+Con Docker (pendiente de comprobar: todavía no se ha construido ni levantado), desde `infra/`, `docker compose up --build` construye las imágenes y sirve la web en http://127.0.0.1:8080.
+
 Comprobaciones:
 
 ```bash

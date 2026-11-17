@@ -1,0 +1,36 @@
+# Contexto de la imagen de la web (`apps/web`). Lo que no hace falta para
+# `next build` no entra: dependencias y builds locales, pruebas y secretos.
+
+# Dependencias y builds: se rehacen dentro de la imagen
+node_modules/
+.next/
+*.tsbuildinfo
+next-env.d.ts
+
+# Pruebas y sus informes
+**/*.test.ts
+**/*.test.tsx
+vitest.config.mts
+e2e/
+coverage/
+playwright-report/
+test-results/
+
+# Secretos, en la raíz y en cualquier subcarpeta
+.env
+.env.*
+*.pem
+*.key
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+
+# Docker, editor, sistema y documentación
+Dockerfile
+.dockerignore
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.md

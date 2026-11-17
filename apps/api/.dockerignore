@@ -1,0 +1,31 @@
+# Contexto de la imagen de la API (`apps/api`). Solo hacen falta
+# `pyproject.toml`, `uv.lock` y `src/`.
+
+# Entorno y cachés locales: se rehacen dentro de la imagen
+.venv/
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Pruebas: no van en la imagen
+tests/
+
+# Secretos, en la raíz y en cualquier subcarpeta
+.env
+.env.*
+*.pem
+*.key
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+
+# Docker, editor, sistema y documentación
+Dockerfile
+.dockerignore
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.md

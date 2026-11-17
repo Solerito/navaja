@@ -1,6 +1,6 @@
 # Arquitectura de Navaja
 
-Resumen de las decisiones de diseño. Cada decisión difícil de deshacer tendrá además su archivo en `docs/decisiones/`.
+Resumen de las decisiones de diseño. Cada decisión difícil de deshacer tiene además su archivo en `docs/decisiones/`.
 
 ## Vista general
 
@@ -9,7 +9,23 @@ Navegador ──► proxy (Caddy) ──┬─► web  (Next.js)   páginas y he
                               └─► api  (FastAPI)   herramientas de servidor ──► proveedor de IA (solo modo Preciso)
 ```
 
-Tres contenedores (`proxy`, `web`, `api`) en un `compose.yaml`. En producción se entra por un túnel y ningún contenedor publica puertos en el servidor.
+Tres contenedores (`proxy`, `web`, `api`) en `infra/compose.yaml`. En producción se entra por un túnel y ningún contenedor publica puertos en el servidor; en local solo se publica el proxy, en `127.0.0.1:8080`.
+
+## Contenedores
+
+Los tres comparten el mismo endurecimiento ([decisión 0002](decisiones/0002-contenedores-endurecidos-sin-salida-a-internet.md)): usuario sin privilegios, disco de solo lectura, sin capacidades, sin volcados de memoria y con tope de procesos. Lo que haya que escribir va a un tmpfs, en memoria y con tamaño fijo.
+
+Los tres están en una red interna sin salida a internet; el proxy se une además a la red por la que se entra (la local o la del túnel). Para el modo Preciso, la API necesitará su propia red de salida (tarea 16).
+
+| Contenedor | Memoria (sin swap) | Núcleos | En memoria |
+|---|---|---|---|
+| `proxy` | 128 MB | 0,5 | 1 MB para datos y 1 MB para configuración de Caddy |
+| `web` | 512 MB | 1 | `/tmp`, 16 MB |
+| `api` | 2 GB | 2 | `/tmp`, 16 MB; `/trabajos`, 512 MB |
+
+El tmpfs cuenta dentro de la memoria del contenedor: con 512 MB de trabajos, a la API le quedan unos 1,5 GB para procesar. Next guarda su caché de respuestas solo en memoria, con un tope de 32 MB ([decisión 0001](decisiones/0001-cache-de-next-solo-en-memoria.md)).
+
+Caddy sustituye los errores 5xx de la web y sus propios errores (por ejemplo, un servicio caído) por una página en español, porque la página de error 500 de Next es HTML estático en inglés. Los errores de `/api/*` pasan tal cual: son JSON y la web los interpreta.
 
 ## Herramientas como módulos
 
@@ -40,7 +56,7 @@ Fase 2: dividir, extraer y rotar (navegador), marca de agua (navegador), OCR en 
 
 - Subir crea un trabajo con un identificador imposible de adivinar. La web consulta el estado y descarga al terminar.
 - Cola en memoria: un trabajo pesado a la vez (dos como mucho), cada uno en un proceso aparte con tiempo máximo y memoria limitada. Sin base de datos ni Redis.
-- Cada trabajo vive en su carpeta dentro de un volumen en memoria. Se borra al descargar, a los 15 minutos como máximo, y todo al arrancar el contenedor.
+- Cada trabajo vive en su carpeta dentro de `/trabajos`, un tmpfs de 512 MB (la ruta llega en `NAVAJA_CARPETA_TRABAJOS`). Se borra al descargar, a los 15 minutos como máximo, y todo al arrancar el contenedor.
 
 ## Privacidad
 
@@ -62,7 +78,8 @@ Fase 2: dividir, extraer y rotar (navegador), marca de agua (navegador), OCR en 
 | Cupo global del modo Preciso | 300 páginas al día |
 | Cola | 10 trabajos |
 | Tiempo máximo por trabajo | 2 minutos (Preciso: 5) |
-| Contenedor `api` | 2 GB de RAM y 2 núcleos |
+
+La memoria y los núcleos de cada contenedor están en «Contenedores».
 
 La IP real del visitante solo se acepta de la cabecera del proxy de confianza cuando la petición llega por el túnel.
 
@@ -97,7 +114,8 @@ apps/api/src/navaja_api/seguridad/      validación de PDF, límites por IP, cup
 apps/api/src/navaja_api/herramientas/   contrato.py, registro.py y una carpeta por herramienta
 apps/api/src/navaja_api/ia/             proveedor.py, nvidia.py, gemini.py
 apps/api/tests/                   unitarias, de contrato, de integración y PDF de prueba
-infra/                            Caddyfile, compose.yaml, compose.override.yaml, compose.prod.yaml
+infra/                            Caddyfile, compose.yaml, compose.override.yaml, compose.prod.yaml, .env.example
+infra/errores/                    página de error en español que sirve Caddy
 docs/                             arquitectura, tareas, decisiones, guía de autoalojamiento
 ```
 

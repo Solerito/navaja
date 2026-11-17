@@ -1,0 +1,121 @@
+# Base de Navaja: los tres servicios y lo que comparten local y producción.
+# No se usa sola: web y api reciben la imagen de uno de los otros dos archivos.
+#   Local:      docker compose up              (añade compose.override.yaml)
+#   Producción: docker compose -f compose.yaml -f compose.prod.yaml up -d
+# Los `ports` no van aquí: Compose los suma al fusionar y acabarían publicados
+# también en producción.
+
+name: navaja
+
+# Lo mismo para los tres contenedores.
+x-endurecido: &endurecido
+  # Un init mínimo como PID 1: reenvía las señales y recoge procesos huérfanos.
+  init: true
+  # Disco de solo lectura: lo que haga falta escribir va a un tmpfs acotado.
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  # Sin volcados de memoria: llevarían el contenido de los archivos en proceso.
+  ulimits:
+    core: 0
+  # Tope de procesos e hilos, contra una bifurcación sin fin. En reposo cada
+  # contenedor usa unas decenas (Node y Caddy, hilos; la API, sus trabajos en
+  # procesos aparte, dos a la vez como mucho); 256 deja margen de sobra.
+  pids_limit: 256
+  networks: [interna]
+  # Registros rotados: que no puedan llenar el disco del servidor.
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+x-tiempos-salud: &tiempos-salud
+  interval: 30s
+  timeout: 5s
+  retries: 3
+  start_period: 30s
+  # Durante el arranque se comprueba cada 2 s para no esperar 30 al primer `up`.
+  start_interval: 2s
+
+services:
+  proxy:
+    <<: *endurecido
+    image: caddy:2.11.9-alpine
+    # La imagen de Caddy corre como root; aquí, como `nobody`. Escucha en 8080,
+    # así que no necesita ninguna capacidad.
+    user: "65534:65534"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./errores:/srv/errores:ro
+    # Carpetas de datos y configuración de Caddy (XDG_DATA_HOME y
+    # XDG_CONFIG_HOME en la imagen). Sin certificados ni configuración guardada
+    # apenas se usan.
+    tmpfs:
+      - /data:size=1m,uid=65534,gid=65534,mode=0700
+      - /config:size=1m,uid=65534,gid=65534,mode=0700
+    depends_on:
+      web:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    healthcheck:
+      # curl viene en la imagen de Caddy. Puerto de salud solo en 127.0.0.1.
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8081/"]
+      <<: *tiempos-salud
+    # Caddy en reposo usa unas decenas de MB; 128 MB deja margen para picos.
+    # Sin swap (memswap igual a memoria) en los tres: lo que hay en memoria no
+    # acaba en el disco del servidor.
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.5
+
+  web:
+    <<: *endurecido
+    # Next no escribe en disco: su caché de respuestas está solo en memoria
+    # (`isrFlushToDisk: false` en next.config.ts). Si algo intentara escribir,
+    # el disco de solo lectura lo impide y Next registra el fallo y sigue
+    # respondiendo. El tmpfs es solo para lo que use /tmp.
+    tmpfs:
+      - /tmp:size=16m,uid=1000,gid=1000,mode=0700
+    healthcheck:
+      # Sin curl en la imagen de Node: `fetch` del propio Node. Usa
+      # `exitCode` y no `process.exit()`, que corta la conexión a medio cerrar.
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/', { signal: AbortSignal.timeout(4000) }).then((r) => { process.exitCode = r.ok ? 0 : 1; }, () => { process.exitCode = 1; })"
+      <<: *tiempos-salud
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 1
+
+  api:
+    <<: *endurecido
+    environment:
+      # Carpeta de los trabajos (tarea 09): en memoria y con tamaño acotado.
+      NAVAJA_CARPETA_TRABAJOS: /trabajos
+    # El tmpfs cuenta dentro del límite de memoria del contenedor: 512 MB de
+    # trabajos dejan unos 1,5 GB para procesar.
+    tmpfs:
+      - /tmp:size=16m,uid=1001,gid=1001,mode=0700
+      - /trabajos:size=512m,uid=1001,gid=1001,mode=0700
+    healthcheck:
+      # Sin curl en la imagen de Python: `urllib` de la biblioteca estándar.
+      # `urlopen` lanza una excepción (salida 1) si no responde o no da 2xx.
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/salud', timeout=3)"
+      <<: *tiempos-salud
+    mem_limit: 2g
+    memswap_limit: 2g
+    cpus: 2
+
+networks:
+  # Sin salida a internet: los contenedores solo se ven entre ellos. El proxy
+  # se une además a la red por la que se entra (local o túnel).
+  interna:
+    internal: true
