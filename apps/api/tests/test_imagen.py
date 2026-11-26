@@ -21,6 +21,9 @@ from pathlib import Path
 
 import pytest
 
+from navaja_api.config import TAMANO_MAXIMO_MB_POR_DEFECTO
+from navaja_api.herramientas.registro import VARIABLE_EJEMPLO
+
 API = Path(__file__).resolve().parents[1]
 DOCKERFILE = API / "Dockerfile"
 DOCKERIGNORE = API / ".dockerignore"
@@ -256,3 +259,32 @@ def test_la_etapa_final_lleva_el_origen_y_la_licencia_del_repo() -> None:
     assert re.fullmatch(r"AGPL-3\.0-(only|or-later)", licencia.group(1))
     texto_licencia = (API.parents[1] / "LICENSE").read_text("utf-8")
     assert re.search(r"GNU AFFERO GENERAL PUBLIC LICENSE\s+Version 3,", texto_licencia)
+
+
+def test_caddy_limita_el_cuerpo_de_la_api_algo_por_encima_del_limite_de_la_api() -> None:
+    # La API corta antes con su 413 en JSON; el tope de Caddy es la red de seguridad.
+    caddy = (API.parents[1] / "infra" / "Caddyfile").read_text("utf-8")
+    sin_comentarios = "\n".join(linea.split("#")[0] for linea in caddy.splitlines())
+    # El primer `handle /api/*` es el de las peticiones; el segundo, el de `handle_errors`.
+    inicio = sin_comentarios.index("handle /api/* {")
+    bloque = sin_comentarios[inicio : sin_comentarios.index("reverse_proxy", inicio)]
+    tope = re.search(r"request_body \{\s*max_size (\d+)MiB\s*\}", bloque)
+    assert tope, "Falta request_body { max_size ...MiB } antes de reverse_proxy en /api/*"
+    assert TAMANO_MAXIMO_MB_POR_DEFECTO < int(tope.group(1)) <= TAMANO_MAXIMO_MB_POR_DEFECTO + 4
+
+
+def test_caddy_no_corta_las_descargas_largas() -> None:
+    # En Go, `read_body` (ReadTimeout) y `write` (WriteTimeout) cuentan desde el principio de la
+    # petición: al vencer cortarían una descarga lenta, y el trabajo se borra al acabar la
+    # descarga, vaya bien o no. La subida lenta la corta la API (NAVAJA_TIEMPO_SUBIDA_S).
+    caddy = (API.parents[1] / "infra" / "Caddyfile").read_text("utf-8")
+    sin_comentarios = "\n".join(linea.split("#")[0] for linea in caddy.splitlines())
+    assert not re.search(r"\b(timeouts|read_body|write)\b", sin_comentarios)
+
+
+def test_la_herramienta_de_ejemplo_solo_se_publica_en_local() -> None:
+    infra = API.parents[1] / "infra"
+    for nombre in ("compose.yaml", "compose.prod.yaml"):
+        assert VARIABLE_EJEMPLO not in (infra / nombre).read_text("utf-8"), nombre
+    local = (infra / "compose.override.yaml").read_text("utf-8")
+    assert re.search(rf'^\s+{VARIABLE_EJEMPLO}: "1"$', local, re.M)

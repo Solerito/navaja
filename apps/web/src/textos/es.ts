@@ -107,7 +107,17 @@ export const textos = {
     "no-es-pdf": "Uno de los archivos no es un PDF.",
     "demasiado-grande":
       "Uno de los archivos supera el tamaño máximo permitido.",
+    "opciones-no-validas":
+      "Las opciones elegidas no son válidas para esta herramienta.",
     cancelado: "Se ha cancelado el proceso.",
     desconocido: "Algo ha fallado al procesar el archivo. Vuelve a intentarlo.",
+    "tiempo-agotado":
+      "El archivo ha tardado demasiado en procesarse y se ha detenido. Prueba con uno más pequeño.",
+    "subida-lenta":
+      "La subida ha tardado demasiado. Comprueba tu conexión y vuelve a intentarlo.",
+    "cola-llena":
+      "El servidor está ocupado ahora mismo. Vuelve a intentarlo en unos minutos.",
+    "trabajo-no-encontrado":
+      "El resultado ya no está disponible. Vuelve a subir el archivo.",
   } satisfies Record<CodigoError, string>,
 } as const;

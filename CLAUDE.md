@@ -51,7 +51,7 @@ API, desde `apps/api` (Python 3.13 con uv):
 
 Docker, desde `infra/` (en el equipo de desarrollo no hay Docker; lo comprueba la CI):
 - `docker compose up --build`: local. Construye las dos imágenes desde el repo (Compose añade `compose.override.yaml`) y publica solo el proxy, en http://127.0.0.1:8080.
-- `bash ../.github/scripts/comprobar-contenedores.sh`: tras `docker compose up --build --wait`, comprueba los contenedores a través del proxy (salud, 414, 502 con la web o la API paradas). Deja `web` y `api` parados; luego, `docker compose down`.
+- `bash ../.github/scripts/comprobar-contenedores.sh`: tras `docker compose up --build --wait`, comprueba los contenedores a través del proxy (salud, un trabajo de punta a punta con registros sin su id, 414, 502 con la web o la API paradas). Deja `web` y `api` parados; luego, `docker compose down`.
 - `docker compose -f compose.yaml -f compose.prod.yaml up -d`: producción, con las imágenes de GHCR y sin puertos publicados. Necesita `infra/.env`, copiado de `.env.example` (`NAVAJA_ETIQUETA` y `NAVAJA_RED_TUNEL`).
 
 CI, en `.github/workflows/ci.yml`: `Web` (`npm run verificar`) y `API` (ruff y pytest) siempre; `Contenedores` (compose y el script de arriba) solo en pull requests; `Publicar imágenes` solo con push a `main`: repite lo de Contenedores y sube a GHCR esas mismas imágenes con la etiqueta `sha-` y 7 caracteres del commit.
@@ -76,4 +76,9 @@ CI, en `.github/workflows/ci.yml`: `Web` (`npm run verificar`) y `API` (ruff y p
 - `src/infraestructura.test.ts` (web) y `tests/test_imagen.py` (API) fijan sin Docker el endurecimiento de compose, Caddy y las imágenes. Un cambio en `infra/` o en un Dockerfile se hace junto con sus pruebas.
 - Las acciones de la CI van fijadas por SHA completo y las imágenes base (también Caddy) por etiqueta y digest, sin `# syntax=` en los Dockerfile; las pruebas lo exigen (ver `docs/decisiones/0003-publicar-las-imagenes-comprobadas.md`).
 - Node, Python y uv tienen la misma versión exacta en los Dockerfile y en `ci.yml`, y las pruebas lo exigen. Un pull request de Dependabot que cambie una de ellas en un Dockerfile necesita el mismo cambio en `ci.yml` (con uv, también el `checksum`).
+- La carpeta de trabajos (`NAVAJA_CARPETA_TRABAJOS`; fuera del contenedor, `navaja-trabajos` en el temporal del sistema) debe ser del usuario de la API y con permisos 0700: si no, la API no arranca.
+- En las pruebas, la API se crea con `crear_app(Config(carpeta_trabajos=...))` dentro de `TestClient`; sin `config`, lee las variables al arrancar, no al importar.
+- La herramienta `ejemplo-servidor` solo se publica con `NAVAJA_HERRAMIENTA_EJEMPLO=1`: la pone `compose.override.yaml` y un fixture automático de `conftest.py`. Nunca en `compose.yaml` ni en `compose.prod.yaml`; `infraestructura.test.ts` lo comprueba.
+- Ningún registro lleva el id de un trabajo (es la llave del resultado), rutas, nombres, contenido ni opciones: se registra con `registrar_trabajo` o con un mensaje fijo, sin la excepción. Por eso la imagen arranca uvicorn con `--no-access-log`; no se quita.
+- Los errores de la API son siempre `{"codigo": "..."}`. La subida es el cuerpo crudo de la petición: ni `UploadFile` ni `python-multipart`, que pasarían por `/tmp`. El proceso de un trabajo responde en JSON, nunca en pickle (ver `docs/decisiones/0005-trabajos-en-proceso-aparte-y-descarga-unica.md`).
 - `ci.yml` se escribe en el YAML sencillo que las pruebas saben leer: claves sin comillas, sin mapeos de flujo (`{ ... }`) y sin `${{ }}` dentro de `run:` (los valores van por `env:`). Solo puede haber ese workflow: las pruebas no leerían otro.

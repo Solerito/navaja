@@ -1010,4 +1010,53 @@ describe("CI: script de comprobación de los contenedores", () => {
     // `--data` ya es un POST.
     expect(script).not.toMatch(/-X\s*POST/);
   });
+  it("hace un trabajo de punta a punta con la herramienta de ejemplo", () => {
+    for (const orden of [
+      "comprobar 202 --data-binary ",
+      "-H 'Content-Type: application/pdf'",
+      '"$base/api/trabajos?herramienta=ejemplo-servidor"',
+      'comprobar 200 "$base/api/trabajos/$id"',
+      'contiene \'"estado":"terminado"\'',
+      'comprobar 200 "$base/api/trabajos/$id/resultado"',
+      'cmp -s "$cuerpo" "$pdf"',
+      "^x-content-type-options: nosniff",
+      'comprobar 404 "$base/api/trabajos/$id/resultado"',
+    ]) {
+      expect(script).toContain(orden);
+    }
+    // El trabajo va antes de parar la API.
+    expect(script.indexOf("herramienta=ejemplo-servidor")).toBeLessThan(
+      script.indexOf("docker compose stop api"),
+    );
+  });
+
+  it("tras el trabajo, los registros no llevan el id, el nombre ni el contenido", () => {
+    const registros = script.indexOf(
+      "docker compose logs --no-color api proxy",
+    );
+    expect(registros).toBeGreaterThan(-1);
+    // Después de la descarga y con los dos servicios aún en marcha.
+    expect(registros).toBeGreaterThan(
+      script.indexOf('comprobar 404 "$base/api/trabajos/$id/resultado"'),
+    );
+    expect(registros).toBeLessThan(script.indexOf("docker compose stop web"));
+    for (const orden of [
+      "grep -qF 'herramienta=ejemplo-servidor' \"$registros\"",
+      'for secreto in "$id" "$(basename "$pdf")" \'comprobacion-de-navaja\'; do',
+      'if grep -qF -- "$secreto" "$registros"; then',
+    ]) {
+      expect(script).toContain(orden);
+    }
+  });
+});
+
+describe("compose: herramienta de ejemplo", () => {
+  const variable = "NAVAJA_HERRAMIENTA_EJEMPLO";
+
+  it("solo se publica en local (y en la CI), nunca en producción", () => {
+    expect(efectivo(local, "api", "environment")).toContain(`${variable}: "1"`);
+    for (const ruta of ["infra/compose.yaml", "infra/compose.prod.yaml"]) {
+      expect(leer(ruta)).not.toContain(variable);
+    }
+  });
 });

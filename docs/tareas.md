@@ -28,7 +28,7 @@ Se cierra cuando: `docker compose up` levanta los tres contenedores sanos, la we
 
 | N.º | Tarea | Horas | Estado |
 |---|---|---|---|
-| 09 | Sistema de trabajos: cola, estados, temporales en memoria, borrado automático, rutas de la API | 6 | pendiente |
+| 09 | Sistema de trabajos: cola, estados, temporales en memoria, borrado automático, rutas de la API | 6 | en revisión |
 | 10 | Compresión con Ghostscript en tres niveles; si el resultado pesa más, se devuelve el original y se avisa | 4 | pendiente |
 | 11 | Validación de entrada (PDF de verdad, páginas, protegido) y pruebas de integración | 3 | pendiente |
 
@@ -82,6 +82,7 @@ Sin tarea asignada:
 - Una URL con `%` mal formado (`/herramientas/%ZZ`) da 500 en Next en vez de 400 o 404. Detrás de Caddy sale la página de error con el 500.
 - Si algún día hay acciones de servidor, la sustitución de los 5xx de la web en Caddy debe limitarse a respuestas `Content-Type: text/html`.
 - Opcional: borrar npm, npx y corepack de la imagen final de la web, que no los usa.
+- Los registros de acceso de uvicorn escriben la ruta completa, que lleva el id del trabajo (la llave de su resultado). En la imagen van desactivados con `--no-access-log`, pero ninguna prueba lo fija; el servidor de desarrollo los sigue escribiendo.
 
 Para cerrar la fase 0 (los contenedores aún no se han construido ni levantado: en el equipo de desarrollo no hay Docker):
 - Que los tres contenedores arranquen sanos; la web cargue en http://127.0.0.1:8080; el Caddyfile sea válido; con `web` o `api` parados salga la página de error en español (con GET, HEAD y POST); una ruta de más de 512 caracteres dé 414, y `/_next/image` dé 404. Ahora lo comprueba la CI en cada pull request (job Contenedores) con `.github/scripts/comprobar-contenedores.sh`. En una máquina con Docker se puede lanzar el mismo script tras `docker compose up --build --wait` desde `infra/`.
@@ -97,19 +98,18 @@ Para después de la tarea 06 (CI):
 Para las tareas 07 y 09 (primeras herramientas):
 - `FlujoHerramienta` importa el registro en el navegador. Cada herramienta debe cargar sus dependencias pesadas con `await import(...)` dentro de `ejecutar`, para que no lleguen a todas las páginas.
 
-Para la tarea 09 (sistema de trabajos):
-- Los registros de acceso de uvicorn escriben la ruta y la consulta completas. En la imagen ya van desactivados (`--no-access-log`); el servidor de desarrollo los sigue escribiendo. Si se sustituyen por un registro propio, solo con lo permitido.
-- Leer la carpeta de los trabajos de `NAVAJA_CARPETA_TRABAJOS`. El nombre ya está fijado en `infra/compose.yaml` (un tmpfs `/trabajos` de 512 MB), pero el código aún no lo lee.
-- Starlette guarda en `/tmp` las subidas de más de 1 MB cuando se usa `UploadFile` o `request.form()`, y en el contenedor `/tmp` es un tmpfs de 16 MB. La subida debe escribirse directamente en la carpeta del trabajo (o con `TMPDIR` dentro de `/trabajos`).
-- Como defensa extra, `request_body { max_size ... }` en el `handle /api/*` de Caddy.
-- Validar las opciones desde un `dict` dentro de `ejecutar_herramienta`, sin registrar el `ValidationError`, que incluye los valores recibidos.
-- Guardar las entradas en la carpeta del trabajo con nombres generados por el servidor.
-- Poner `TMPDIR` en la carpeta del trabajo dentro del proceso aparte, para que ningún temporal acabe fuera de ella.
-- Cortar el tamaño durante la subida, no al terminarla, y poner un tope total por trabajo.
-- Borrar la carpeta del trabajo en cuanto falle, sin esperar a los 15 minutos.
-- Servir las descargas con `Content-Disposition: attachment` y `X-Content-Type-Options: nosniff`.
-- En la web, traducir el `donde` y los códigos de error que mande el servidor sin aceptar valores desconocidos.
+Para las tareas 10 y 11 (comprimir y validación) y la fase 2 (herramientas de servidor):
 - No exponer ninguna herramienta real antes de que se cuenten las páginas (tarea 11). Hoy se validan el número de archivos, el tamaño y la cabecera `%PDF-`, pero no las páginas: llegan con pdf-lib en la web (tareas 07 y 08) y con pikepdf en el servidor (tarea 11).
+- `FlujoHerramienta` aún no usa `apps/web/src/lib/cliente-api.ts`: falta crear el trabajo, consultar el estado hasta `terminado` o `error` y descargar. Hoy las herramientas de servidor salen como «todavía no disponible».
+- El proceso de cada trabajo es `daemon=True`, y un proceso así no puede crear procesos de `multiprocessing`. OCRmyPDF los usa (fase 2): habrá que lanzarlo con `subprocess` o cambiar cómo se crea el proceso.
+- Las herramientas lanzan los programas con `subprocess`, con stdout y stderr capturados o a `DEVNULL`. La salida del proceso ya va a `/dev/null`, pero no hay que depender de eso.
+- Ghostscript, siempre con `-dSAFER`.
+- **Requisito previo de la tarea 10, antes de exponer Ghostscript o pikepdf: aislar los trabajos entre sí.** Hoy el proceso de un trabajo corre con el mismo usuario que el servidor y que los demás trabajos. Un PDF que explotara un fallo del motor podría leer las carpetas de otros trabajos en `/trabajos` y copiarlas a su resultado, conectarse a la API en 127.0.0.1:8000 o matar al servidor. Ya está hecho: entorno mínimo, límites de recursos y `PR_SET_DUMPABLE` a 0 en el proceso del trabajo (sin `ptrace` ni `/proc/<pid>/mem` desde otro trabajo; se pierde en los programas que lance, porque `execve` lo restablece). Falta:
+  - Landlock en el proceso del trabajo: escritura y lectura solo en su carpeta, lectura de las rutas del sistema que necesite (Python, bibliotecas, Ghostscript) y, con ABI 4 o superior, sin `connect` TCP. Se hereda en los programas que lance.
+  - Que un nieto que haga `setsid()` no escape de `killpg`: `PR_SET_CHILD_SUBREAPER` en el proceso del trabajo (para recoger y matar a sus descendientes) o seccomp que prohíba `setsid` y `setpgid`. Valorar también seccomp para el resto de llamadas peligrosas.
+- El presupuesto de bytes de la carpeta de trabajos cuenta la subida y el resultado, pero no lo que escribe un trabajo mientras se procesa. Ghostscript (tarea 10) escribe temporales en la carpeta del trabajo: hay que dejar margen en el tmpfs (hoy 512 MiB para un presupuesto de 448 MiB) o contarlos, para que un trabajo no llene `/trabajos` a los demás.
+- Con los valores por defecto (capacidad 10, un trabajo simultáneo y 120 s por trabajo), un trabajo al final de la cola puede caducar (870 s) antes de ejecutarse, y la web solo verá `trabajo-no-encontrado`. Cuando `FlujoHerramienta` use el cliente, decidir si se avisa de otra forma o se ajustan los valores.
+- Los límites del proceso del trabajo (`RLIMIT_AS`, `RLIMIT_FSIZE`, `RLIMIT_CPU` y `oom_score_adj`) solo se aplican en Linux, y nunca se han probado dentro del contenedor. Si PyMuPDF o Ghostscript necesitan más memoria virtual que los 768 MiB por defecto, se sube `NAVAJA_MEMORIA_TRABAJO_MB`.
 
 Para la tarea 16 (proveedor de IA):
 - La red `interna` tiene `internal: true`: hoy ningún contenedor sale a internet. El modo Preciso necesitará una red de salida solo para `api`, sin quitar `internal` a la interna.
@@ -120,6 +120,7 @@ Para la tarea 17 (consentimiento del modo Preciso):
 Para la tarea 18 (límites y cabeceras de seguridad):
 - La CSP debe incluir `connect-src 'self'` y `form-action 'self'`.
 - Next guarda en un `Map` sin límite (`SharedCacheControls`) una entrada por cada ruta distinta: unos 0,6 KB con rutas cortas, más con rutas largas (Caddy corta en 512 caracteres). Con muchísimas URL inventadas bajo `/herramientas/*`, la web puede agotar sus 512 MB y reiniciarse. Opciones: rechazar los ids que no están en el registro antes de que Next pinte (un `src/proxy.ts` que reescriba a una ruta fija, que además arregla el 404 en blanco apuntado arriba) y límites por IP también para la web.
+- En la API, un tope de subidas simultáneas por IP y un presupuesto de bytes por IP: hoy una sola IP puede ocupar toda la cola y todo el presupuesto de la carpeta de trabajos.
 - Caddy pasa `CF-Connecting-IP` y `X-Real-IP` tal como llegan. Hace falta una red propia para el conector del túnel y el proxy, `trusted_proxies` con el conector y `client_ip_headers CF-Connecting-IP`. En uvicorn, nunca `--forwarded-allow-ips '*'`.
 
 Para la tarea 19 (extremo a extremo y accesibilidad):
@@ -130,6 +131,7 @@ Para la tarea 19 (extremo a extremo y accesibilidad):
 Para la tarea 21 (despliegue):
 - Comprobar que `docker info` no avisa de que falta el límite de swap y que `memory.swap.max` del contenedor de la API vale 0. Si el kernel no cuenta la swap, Docker ignora `memswap_limit` y el tmpfs de los trabajos podría acabar en la swap.
 - `docker.service` hereda `LimitCORE=infinity`; por eso compose pone `ulimits core: 0`. Comprobar que dentro de los contenedores `ulimit -c` da 0.
+- Comprobar a mano que Caddy no corta una descarga larga: un resultado descargado a través del proxy con `curl --limit-rate` durante más de 2 minutos debe llegar entero. Caddy ya no tiene `read_body` ni `write` (en Go cuentan desde el principio de la petición y cortaban la descarga, que además gasta la única descarga del resultado); lo fija `test_caddy_no_corta_las_descargas_largas`. La CI no lo hace porque alargaría el job de contenedores más de 2 minutos por una sola comprobación.
 
 Skills:
 - `playwright-best-practices` y `vitest` pasaron las auditorías pero no se leyeron enteras; no están instaladas. Se pueden revisar al llegar a las pruebas.

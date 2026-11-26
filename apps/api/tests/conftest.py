@@ -1,6 +1,7 @@
 """Fixtures comunes: PDF de prueba escritos a mano y carpeta del trabajo."""
 
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -69,3 +70,20 @@ def carpeta_trabajo(tmp_path: Path) -> Path:
     carpeta = tmp_path / "trabajo"
     carpeta.mkdir()
     return carpeta
+
+
+@pytest.fixture(autouse=True)
+def _sin_manejadores_de_trabajos() -> Iterator[None]:
+    """El arranque de la app añade un manejador a `navaja.trabajos` que escribe en el
+    `sys.stderr` de ese momento (la captura de pytest). Se quita al acabar cada prueba."""
+    yield
+    registro = logging.getLogger("navaja.trabajos")
+    for manejador in list(registro.handlers):
+        registro.removeHandler(manejador)
+
+
+@pytest.fixture(autouse=True)
+def herramienta_ejemplo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Publica la herramienta de ejemplo, apagada por defecto. Los procesos de los trabajos
+    heredan el entorno al arrancar. Una prueba la apaga con `monkeypatch.delenv`."""
+    monkeypatch.setenv("NAVAJA_HERRAMIENTA_EJEMPLO", "1")
