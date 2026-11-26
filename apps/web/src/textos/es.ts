@@ -1,6 +1,31 @@
 import type { CodigoError, Donde } from "@/herramientas/tipos";
 
 /**
+ * Nombre de archivo entre comillas y aislado (U+2068 y U+2069): un nombre con
+ * caracteres de derecha a izquierda (U+202E) no da la vuelta al resto del
+ * mensaje.
+ */
+const nombreAislado = (nombre: string) => `«\u2068${nombre}\u2069»`;
+
+/**
+ * El archivo en un mensaje de error. Con `posicion` (desde 1; solo cuando el
+ * nombre se repite en la lista), también dice cuál es.
+ */
+const archivoEnError = (nombre: string, posicion?: number) =>
+  posicion === undefined
+    ? nombreAislado(nombre)
+    : `${nombreAislado(nombre)} (el ${posicion}.º de la lista)`;
+
+/** Lo que hay que hacer con cada error, con o sin el nombre del archivo. */
+const consejos = {
+  protegido:
+    "Ábrelo con la contraseña, guarda una copia sin ella (por ejemplo, con «Imprimir» y «Guardar como PDF») y vuelve a intentarlo con esa copia.",
+  danado:
+    "Prueba a abrirlo y guardarlo de nuevo como PDF, o vuelve a empezar sin él.",
+  memoria: "con menos archivos a la vez o en un equipo con más memoria.",
+} as const;
+
+/**
  * Todos los textos visibles de la interfaz, en español.
  * Ningún componente escribe texto directamente: lo toma de aquí.
  */
@@ -70,17 +95,23 @@ export const textos = {
       `${nombre} sigue en la posición ${posicion} de ${total}.`,
     tituloRechazos: "Algunos archivos no se han añadido",
     rechazos: {
-      noEsPdf: (nombre: string) => `«${nombre}» no es un PDF.`,
+      noEsPdf: (nombre: string) => `${nombreAislado(nombre)} no es un PDF.`,
       demasiadoGrande: (nombre: string, maximo: string) =>
-        `«${nombre}» pesa más de ${maximo}, el máximo por archivo.`,
-      ilegible: (nombre: string) => `No se ha podido leer «${nombre}».`,
+        `${nombreAislado(nombre)} pesa más de ${maximo}, el máximo por archivo.`,
+      ilegible: (nombre: string) =>
+        `No se ha podido leer ${nombreAislado(nombre)}.`,
       totalDemasiadoGrande: (nombre: string, maximo: string) =>
-        `«${nombre}» no cabe: entre todos, los archivos pasarían de ${maximo}.`,
+        `${nombreAislado(nombre)} no cabe: entre todos, los archivos pasarían de ${maximo}.`,
       demasiados: (maximo: number) =>
         maximo === 1
           ? "Esta herramienta admite un solo archivo; se ha quedado el primero."
           : `Esta herramienta admite como mucho ${maximo} archivos; el resto no se ha añadido.`,
     },
+    /** Aviso, no bloqueo: se puede procesar igual. `total` ya va formateado. */
+    avisoMemoria: (total: string, cantidad: number) =>
+      cantidad === 1
+        ? `El archivo pesa ${total}: puede ser demasiado para la memoria de este dispositivo. Puedes intentarlo; si falla, prueba en un equipo con más memoria.`
+        : `Entre todos pesan ${total}: puede ser demasiado para la memoria de este dispositivo. Puedes intentarlo; si falla, prueba ${consejos.memoria}`,
   },
   /** Lista con miniaturas que se ordena arrastrando o con botones. */
   orden: {
@@ -138,7 +169,7 @@ export const textos = {
     unir: {
       nombre: "Unir PDF",
       descripcion:
-        "Junta varios PDF en uno solo, en el orden que elijas. Arrastra o usa las flechas para ordenarlos.",
+        "Junta varios PDF en uno solo, en el orden que elijas. Arrastra o usa las flechas para ordenarlos. Si algún PDF tiene restricciones para imprimir o copiar, el resultado sale sin ellas.",
     },
   },
   errores: {
@@ -153,7 +184,25 @@ export const textos = {
       "Entre todos, los archivos pesan más de lo que admite esta herramienta.",
     "demasiadas-paginas":
       "Entre todos los archivos hay más páginas de las que admite esta herramienta.",
+    "pdf-protegido": `Uno de los PDF está protegido con contraseña. ${consejos.protegido}`,
+    "pdf-danado": `Uno de los archivos está dañado o no es un PDF válido. ${consejos.danado}`,
+    "sin-paginas": "Los archivos no tienen páginas que unir.",
+    "sin-memoria": `Este dispositivo se ha quedado sin memoria al procesar los archivos. Prueba ${consejos.memoria}`,
     cancelado: "Se ha cancelado el proceso.",
     desconocido: "Algo ha fallado al procesar el archivo. Vuelve a intentarlo.",
   } satisfies Record<CodigoError, string>,
+  /**
+   * Los mismos errores cuando se sabe qué archivo los causa. El nombre solo se
+   * enseña en pantalla: no sale del navegador ni va en el mensaje del error.
+   * `posicion` (desde 1) solo se pasa si otro archivo de la lista se llama
+   * igual.
+   */
+  erroresDeArchivo: {
+    "pdf-protegido": (nombre: string, posicion?: number) =>
+      `${archivoEnError(nombre, posicion)} está protegido con contraseña. ${consejos.protegido}`,
+    "pdf-danado": (nombre: string, posicion?: number) =>
+      `${archivoEnError(nombre, posicion)} está dañado o no es un PDF válido. ${consejos.danado}`,
+  } satisfies Partial<
+    Record<CodigoError, (nombre: string, posicion?: number) => string>
+  >,
 } as const;

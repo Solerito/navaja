@@ -9,6 +9,7 @@ import {
   type HerramientaNavegador,
   type HerramientaServidor,
   type IdHerramienta,
+  mensajeDeError,
   textosDeHerramienta,
 } from "./contrato";
 import { crearPdfDePrueba } from "./pruebas/pdf-de-prueba";
@@ -269,11 +270,128 @@ describe("ejecutarHerramienta", () => {
       "demasiado-grande",
       "total-demasiado-grande",
       "demasiadas-paginas",
+      "pdf-protegido",
+      "pdf-danado",
+      "sin-paginas",
+      "sin-memoria",
       "cancelado",
       "desconocido",
     ];
     for (const codigo of codigos) {
       expect(new ErrorHerramienta(codigo).message).toBe(textos.errores[codigo]);
+    }
+  });
+
+  it("si el navegador se queda sin memoria, sin-memoria en vez de desconocido", async () => {
+    const sinMemoria: HerramientaNavegador<null> = {
+      ficha: { ...fichaBase, donde: "navegador" },
+      opcionesPorDefecto: null,
+      ejecutar: () =>
+        Promise.reject(new RangeError("Array buffer allocation failed")),
+    };
+    const error = await esperarError(
+      ejecutarHerramienta(sinMemoria, [crearPdfDePrueba()], null),
+      "sin-memoria",
+    );
+    expect(error.cause).toBeInstanceOf(RangeError);
+  });
+
+  it("un RangeError que no es de memoria sigue siendo desconocido", async () => {
+    const pilaHonda: HerramientaNavegador<null> = {
+      ficha: { ...fichaBase, donde: "navegador" },
+      opcionesPorDefecto: null,
+      ejecutar: () =>
+        Promise.reject(new RangeError("Maximum call stack size exceeded")),
+    };
+    await esperarError(
+      ejecutarHerramienta(pilaHonda, [crearPdfDePrueba()], null),
+      "desconocido",
+    );
+  });
+});
+
+describe("mensajeDeError", () => {
+  const nombres = ["a.pdf", "con clave.pdf"];
+
+  it("si otro archivo se llama igual, añade la posición del que falla", () => {
+    const repetidos = ["doc.pdf", "otro.pdf", "doc.pdf"];
+    const mensaje = mensajeDeError(
+      new ErrorHerramienta("pdf-danado", { archivo: 2 }),
+      repetidos,
+    );
+    expect(mensaje).toBe(textos.erroresDeArchivo["pdf-danado"]("doc.pdf", 3));
+    expect(mensaje).toContain("3.º");
+    // Un nombre que no se repite no lleva posición.
+    expect(
+      mensajeDeError(
+        new ErrorHerramienta("pdf-danado", { archivo: 1 }),
+        repetidos,
+      ),
+    ).toBe(textos.erroresDeArchivo["pdf-danado"]("otro.pdf"));
+  });
+
+  it("aísla el nombre para que un carácter de derecha a izquierda no invierta el resto", () => {
+    const nombre = "factura\u202Efdp.exe";
+    const mensaje = mensajeDeError(
+      new ErrorHerramienta("pdf-danado", { archivo: 0 }),
+      [nombre, "b.pdf"],
+    );
+    expect(mensaje).toContain(`\u2068${nombre}\u2069`);
+  });
+
+  it("nombra el archivo cuando el error dice cuál es y hay texto para ello", () => {
+    expect(
+      mensajeDeError(
+        new ErrorHerramienta("pdf-protegido", { archivo: 1 }),
+        nombres,
+      ),
+    ).toBe(textos.erroresDeArchivo["pdf-protegido"]("con clave.pdf"));
+    expect(
+      mensajeDeError(
+        new ErrorHerramienta("pdf-danado", { archivo: 0 }),
+        nombres,
+      ),
+    ).toBe(textos.erroresDeArchivo["pdf-danado"]("a.pdf"));
+  });
+
+  it("sin archivo, o con una posición que no está en la lista, da el mensaje general", () => {
+    for (const archivo of [undefined, 2, -1]) {
+      expect(
+        mensajeDeError(
+          new ErrorHerramienta("pdf-danado", { archivo }),
+          nombres,
+        ),
+      ).toBe(textos.errores["pdf-danado"]);
+    }
+  });
+
+  it("un código sin texto con nombre da el general aunque traiga archivo", () => {
+    expect(
+      mensajeDeError(
+        new ErrorHerramienta("sin-memoria", { archivo: 0 }),
+        nombres,
+      ),
+    ).toBe(textos.errores["sin-memoria"]);
+  });
+
+  it("lo que no es un ErrorHerramienta da desconocido", () => {
+    expect(mensajeDeError(new Error("CONTENIDO-SECRETO"), nombres)).toBe(
+      textos.errores.desconocido,
+    );
+  });
+
+  it("el nombre solo va en el texto para la interfaz, no en el error", () => {
+    const error = new ErrorHerramienta("pdf-protegido", { archivo: 1 });
+    expect(error.archivo).toBe(1);
+    expect(error.message).toBe(textos.errores["pdf-protegido"]);
+    expect(JSON.stringify({ ...error, mensaje: error.message })).not.toContain(
+      "con clave",
+    );
+  });
+
+  it("cada texto con nombre tiene su mensaje general", () => {
+    for (const codigo of Object.keys(textos.erroresDeArchivo)) {
+      expect(textos.errores).toHaveProperty(codigo);
     }
   });
 });

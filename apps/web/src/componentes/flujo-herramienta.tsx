@@ -7,8 +7,10 @@ import {
   esDeNavegador,
   type Herramienta,
   type IdHerramienta,
+  mensajeDeError,
   validarArchivo,
 } from "@/herramientas/contrato";
+import { avisarPorMemoria, leerEquipo } from "@/herramientas/memoria";
 import { obtenerHerramienta } from "@/herramientas/registro";
 import { formatearTamano } from "@/lib/formato";
 import { textos } from "@/textos/es";
@@ -100,6 +102,16 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
 
   function avisarRechazos(contenido: readonly string[]) {
     setRechazos((previo) => ({ contenido, numero: previo.numero + 1 }));
+  }
+
+  /** Aviso (no bloqueo) si los archivos pueden no caber en la memoria del equipo. */
+  function avisoDeMemoria(lista: readonly ArchivoElegido[]): string | null {
+    const elegidos = lista.map(({ archivo }) => archivo);
+    if (!avisarPorMemoria(ficha, elegidos, leerEquipo())) {
+      return null;
+    }
+    const total = elegidos.reduce((suma, archivo) => suma + archivo.size, 0);
+    return textos.subida.avisoMemoria(formatearTamano(total), elegidos.length);
   }
 
   // El botón pulsado desaparece al cambiar de fase: se lleva el foco a lo nuevo.
@@ -197,11 +209,20 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
       id: siguienteId.current++,
       archivo,
     }));
-    fijarArchivos([...base, ...elegidos]);
+    const lista = [...base, ...elegidos];
+    fijarArchivos(lista);
     // Dos archivos con el mismo nombre y el mismo fallo dan un solo aviso.
     avisarRechazos([...new Set(mensajes)]);
+    // El aviso de memoria se lee al aparecer, junto con lo añadido.
+    const avisoNuevo =
+      avisoDeMemoria(actuales) === null ? avisoDeMemoria(lista) : null;
     anunciar(
-      elegidos.length > 0 ? textos.subida.anadidos(elegidos.length) : "",
+      [
+        elegidos.length > 0 ? textos.subida.anadidos(elegidos.length) : "",
+        avisoNuevo ?? "",
+      ]
+        .filter((texto) => texto !== "")
+        .join(" "),
     );
   }
 
@@ -249,10 +270,12 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
     avisarRechazos([]);
     anunciar("");
     setEstado({ fase: "procesando", progreso: null });
+    // El error puede señalar un archivo por su posición en esta lista.
+    const elegidos = archivosActuales.current.map(({ archivo }) => archivo);
     try {
       const resultado = await ejecutarHerramienta(
         herramienta,
-        archivosActuales.current.map(({ archivo }) => archivo),
+        elegidos,
         herramienta.opcionesPorDefecto,
         {
           senal: actual.signal,
@@ -282,10 +305,10 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
       focoPendiente.current = "error";
       setEstado({
         fase: "error",
-        mensaje:
-          error instanceof ErrorHerramienta
-            ? error.message
-            : textos.errores.desconocido,
+        mensaje: mensajeDeError(
+          error,
+          elegidos.map(({ name }) => name),
+        ),
       });
     }
   }
@@ -311,6 +334,10 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
     estado.fase === "procesando" || estado.fase === "listo"
       ? estado.fase
       : `aviso-${aviso.numero}`;
+  const avisoMemoria =
+    estado.fase === "eligiendo" && archivos.length > 0
+      ? avisoDeMemoria(archivos)
+      : null;
 
   return (
     <div>
@@ -328,7 +355,9 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
             <p className="font-semibold">{textos.subida.tituloRechazos}</p>
             <ul className="mt-1 list-disc ps-5">
               {rechazos.contenido.map((mensaje) => (
-                <li key={mensaje}>{mensaje}</li>
+                <li className="break-words" key={mensaje}>
+                  {mensaje}
+                </li>
               ))}
             </ul>
           </div>
@@ -338,7 +367,7 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
             <h2 className="font-semibold text-lg">
               {textos.flujo.tituloError}
             </h2>
-            <p>{estado.mensaje}</p>
+            <p className="break-words">{estado.mensaje}</p>
           </div>
         ) : null}
       </div>
@@ -379,6 +408,11 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
                   onQuitar={quitar}
                 />
               </Suspense>
+            )}
+            {avisoMemoria === null ? null : (
+              <p className="rounded-lg border border-aviso/40 bg-aviso-fondo p-4 text-aviso">
+                {avisoMemoria}
+              </p>
             )}
             <div>
               <button

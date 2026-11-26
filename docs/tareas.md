@@ -22,7 +22,7 @@ Se cierra cuando: `docker compose up` levanta los tres contenedores sanos, la we
 | N.º | Tarea | Horas | Estado |
 |---|---|---|---|
 | 07 | Unir en el navegador dentro de un worker, con miniaturas y reordenar arrastrando (también táctil) | 7 | en revisión |
-| 08 | Errores claros (PDF protegido, archivo roto, demasiado grande para el móvil) y pruebas | 4 | pendiente |
+| 08 | Errores claros (PDF protegido, archivo roto, demasiado grande para el móvil) y pruebas | 4 | en revisión |
 
 ## Fase 1b: comprimir
 
@@ -104,8 +104,11 @@ Para cerrar la tarea 07 (a mano, en un navegador real; las pruebas automáticas 
 - Con un lector de pantalla real: las instrucciones del asa y los anuncios al coger, mover, soltar y cancelar.
 - La lista con miniaturas a 360 px de ancho.
 
-Para la tarea 08 (errores claros):
-- Unir aún no pasa `password: ""`, así que un PDF cifrado solo con contraseña de propietario (se abre sin pedir nada) falla con el error genérico. Decidir si se unen y con qué mensaje, y distinguir el caso «hace falta contraseña» para decir «PDF protegido» (ver la [decisión 0004](decisiones/0004-unir-con-cantoo-pdf-lib.md)).
+Para cerrar la tarea 08 (a mano, en un navegador real; las pruebas corren en Node y happy-dom):
+- Errores de memoria de verdad en Chrome, Safari y Firefox, con archivos grandes en un móvil: que salga «sin memoria» y no «algo ha fallado», también cuando muere el worker.
+- El aviso de memoria en móviles reales: `navigator.deviceMemory` en Chrome para Android y `pointer: coarse` en Safari y Firefox de móvil.
+- Que un PDF cifrado con AES-256 (solo de propietario) se una en el navegador. En Node, pdf-lib calcula la clave (algoritmo 2.B) con el `crypto` de Node; en el navegador va por su propio código JavaScript, que las pruebas no recorren.
+- Con un lector de pantalla real: que lea el mensaje de error con el nombre del archivo, y el aviso de memoria al aparecer.
 
 Para la tarea 09 (sistema de trabajos):
 - Los registros de acceso de uvicorn escriben la ruta y la consulta completas. En la imagen ya van desactivados (`--no-access-log`); el servidor de desarrollo los sigue escribiendo. Si se sustituyen por un registro propio, solo con lo permitido.

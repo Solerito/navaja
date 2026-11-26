@@ -2,7 +2,9 @@
  * Motor de la unión. Solo se carga dentro del worker (o con `import()` donde
  * no hay worker), así que `@cantoo/pdf-lib` nunca llega a las páginas.
  */
-import { PDFDocument } from "@cantoo/pdf-lib";
+import { PDFDocument, type PDFPage } from "@cantoo/pdf-lib";
+import { esFaltaDeMemoria } from "../memoria";
+import { abrirPdf } from "./abrir";
 import { comprobarArbolDePaginas } from "./arbol";
 import { FalloUnion } from "./fallo";
 import { Formularios } from "./formularios";
@@ -27,6 +29,11 @@ export interface OpcionesUnion {
  *   anotaciones las acciones con JavaScript (ver `limpieza.ts`).
  * - Si un archivo no se puede leer entero, falla: nunca un resultado al que
  *   le falten páginas (ver `arbol.ts`).
+ * - Los cifrados solo con contraseña de propietario se unen; los que piden
+ *   contraseña para abrirse fallan con `pdf-protegido` (ver `abrir.ts`).
+ * - Un fallo al leer o copiar un archivo lleva su posición, para que la
+ *   interfaz diga cuál es (ver `falloDeArchivo`).
+ * - Si ningún archivo tiene páginas, falla con `sin-paginas`.
  */
 export async function unirPdf(
   entradas: readonly ArrayBuffer[],
@@ -37,24 +44,35 @@ export async function unirPdf(
   let paginas = 0;
   for (const [indice, bytes] of entradas.entries()) {
     senal?.throwIfAborted();
-    const origen = await PDFDocument.load(bytes, { updateMetadata: false });
-    paginas += origen.getPageCount();
-    if (paginas > paginasMaximas) {
-      throw new FalloUnion("demasiadas-paginas");
+    let origen: PDFDocument;
+    let copiadas: PDFPage[];
+    try {
+      origen = await abrirPdf(bytes);
+      paginas += origen.getPageCount();
+      if (paginas > paginasMaximas) {
+        throw new FalloUnion("demasiadas-paginas");
+      }
+      comprobarArbolDePaginas(origen, paginasMaximas);
+      copiadas = await salida.copyPages(origen, origen.getPageIndices());
+    } catch (error) {
+      throw falloDeArchivo(error, indice);
     }
-    comprobarArbolDePaginas(origen, paginasMaximas);
-    const copiadas = await salida.copyPages(origen, origen.getPageIndices());
-    for (const pagina of copiadas) {
-      limpiarPagina(pagina);
-      salida.addPage(pagina);
+    try {
+      for (const pagina of copiadas) {
+        limpiarPagina(pagina);
+        salida.addPage(pagina);
+      }
+      formularios.anadir(origen, copiadas);
+    } catch (error) {
+      throw falloDelMotor(error);
     }
-    formularios.anadir(origen, copiadas);
     // Guardar cuenta como un paso más.
     avisarProgreso?.((indice + 1) / (entradas.length + 1));
   }
   if (paginas === 0) {
-    // pdf-lib añadiría una página en blanco: mejor fallar que inventar.
-    throw new FalloUnion("desconocido");
+    // pdf-lib añadiría una página en blanco: mejor fallar que inventar. Todos
+    // los archivos están vacíos, así que no se señala ninguno.
+    throw new FalloUnion("sin-paginas");
   }
   formularios.cerrar();
   quitarObjetosSueltos(salida);
@@ -65,4 +83,42 @@ export async function unirPdf(
   });
   avisarProgreso?.(1);
   return resultado;
+}
+
+/**
+ * Lo que falla al leer, contar o copiar las páginas de un archivo es culpa de
+ * ese archivo: un PDF que pdf-lib no sabe recorrer, aunque haya pasado la
+ * lectura, está dañado. Se añade su posición. Las páginas de más y la falta de
+ * memoria son del total, no de un archivo.
+ */
+function falloDeArchivo(error: unknown, archivo: number): unknown {
+  if (error instanceof FalloUnion) {
+    const deArchivo =
+      error.codigo === "pdf-danado" || error.codigo === "pdf-protegido";
+    return deArchivo && error.archivo === undefined
+      ? new FalloUnion(error.codigo, { archivo, cause: error.cause })
+      : error;
+  }
+  return falloDelMotor(error, archivo);
+}
+
+/**
+ * Un fallo inesperado. Si viene de leer o copiar un archivo (`archivo`), ese
+ * archivo está dañado. Si no (al limpiar las páginas ya copiadas o al rehacer
+ * los formularios, que solo trabajan con lo que pdf-lib ya ha leído), es un
+ * fallo de Navaja: `desconocido`, sin culpar a ningún archivo.
+ */
+function falloDelMotor(error: unknown, archivo?: number): unknown {
+  if (error instanceof FalloUnion) {
+    return error;
+  }
+  if (esFaltaDeMemoria(error)) {
+    return new FalloUnion("sin-memoria", { cause: error });
+  }
+  if (error instanceof DOMException && error.name === "AbortError") {
+    return error;
+  }
+  return archivo === undefined
+    ? new FalloUnion("desconocido", { cause: error })
+    : new FalloUnion("pdf-danado", { archivo, cause: error });
 }

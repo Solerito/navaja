@@ -22,6 +22,10 @@
 
   --color-error: #a01c25;
   --color-error-fondo: #fbeaea;
+
+  /* Avisos que no impiden nada (por ejemplo, el de memoria). */
+  --color-aviso: #8a4b00;
+  --color-aviso-fondo: #f7ede0;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -42,6 +46,9 @@
 
     --color-error: #ff9aa0;
     --color-error-fondo: #3a1719;
+
+    --color-aviso: #e8b06a;
+    --color-aviso-fondo: #33240f;
   }
 }
 
