@@ -21,7 +21,7 @@ Se cierra cuando: `docker compose up` levanta los tres contenedores sanos, la we
 
 | N.º | Tarea | Horas | Estado |
 |---|---|---|---|
-| 07 | Unir en el navegador dentro de un worker, con miniaturas y reordenar arrastrando (también táctil) | 7 | pendiente |
+| 07 | Unir en el navegador dentro de un worker, con miniaturas y reordenar arrastrando (también táctil) | 7 | en revisión |
 | 08 | Errores claros (PDF protegido, archivo roto, demasiado grande para el móvil) y pruebas | 4 | pendiente |
 
 ## Fase 1b: comprimir
@@ -82,6 +82,10 @@ Sin tarea asignada:
 - Una URL con `%` mal formado (`/herramientas/%ZZ`) da 500 en Next en vez de 400 o 404. Detrás de Caddy sale la página de error con el 500.
 - Si algún día hay acciones de servidor, la sustitución de los 5xx de la web en Caddy debe limitarse a respuestas `Content-Type: text/html`.
 - Opcional: borrar npm, npx y corepack de la imagen final de la web, que no los usa.
+- Mientras sale «Procesando…» no hay botón de cancelar. El flujo ya acepta una señal de cancelación (unir termina su worker al recibirla), pero la interfaz no la ofrece.
+- Las miniaturas de PDF escaneados con imágenes JPX o JBIG2 pueden salir vacías, y algún texto con fuentes no incrustadas, con otra fuente: pdf.js va sin los descodificadores wasm ni los datos de fuentes, para no pedir nada a la red (ver la [decisión 0004](decisiones/0004-unir-con-cantoo-pdf-lib.md)). La unión no se ve afectada.
+- Turbopack copia también el `.ts` original de los workers (`worker.ts` y `pdf-worker.ts` de unir) a `/_next/static/media`. Es código del repo, que es público, así que no expone nada, pero son archivos que se sirven sin necesidad.
+- `pdfjs-dist` trae como dependencia opcional `@napi-rs/canvas`, un binario nativo que `npm ci` descarga en la fase de construcción. No se usa en el navegador ni acaba en la imagen.
 
 Para cerrar la fase 0 (los contenedores aún no se han construido ni levantado: en el equipo de desarrollo no hay Docker):
 - Que los tres contenedores arranquen sanos; la web cargue en http://127.0.0.1:8080; el Caddyfile sea válido; con `web` o `api` parados salga la página de error en español (con GET, HEAD y POST); una ruta de más de 512 caracteres dé 414, y `/_next/image` dé 404. Ahora lo comprueba la CI en cada pull request (job Contenedores) con `.github/scripts/comprobar-contenedores.sh`. En una máquina con Docker se puede lanzar el mismo script tras `docker compose up --build --wait` desde `infra/`.
@@ -90,12 +94,18 @@ Para después de la tarea 06 (CI):
 - Todo lo de Docker y GHCR se comprobará por primera vez cuando corra la CI: la construcción de las imágenes, el script de los contenedores y la publicación en GHCR (el primer push a `main`).
 - Visibilidad de los paquetes de GHCR. Nacen privados. Recomendación: hacerlos públicos tras la primera publicación, para que el servidor descargue las imágenes sin guardar ningún secreto.
 - Reglas de la rama `main` en GitHub: exigir pull request y que pasen los checks Web, API y Contenedores; bloquear el push forzado; y activar «Require approval for all external contributors» para que la CI no corra sin permiso con pull requests de desconocidos.
-- Decidir si se añaden npm y uv a Dependabot. Hoy solo vigila las imágenes base, la imagen de Caddy y las acciones.
+- Decidir si se añaden npm y uv a Dependabot. Hoy solo vigila las imágenes base, la imagen de Caddy y las acciones. Desde la tarea 07 pesa más: `@cantoo/pdf-lib` pide `culori`, `node-html-better-parser` y `tslib` con rangos abiertos (`>=`), así que sus versiones solo las fija `package-lock.json` y nadie avisa si sale un arreglo de seguridad.
 - Solo se publica la imagen amd64. Si el servidor fuera ARM, habría que construir también esa arquitectura.
 - Confirmar la licencia de las imágenes: la etiqueta OCI dice `AGPL-3.0-only`. Si se prefiere `AGPL-3.0-or-later`, hay que cambiarla en los dos Dockerfile (las pruebas aceptan las dos).
 
-Para las tareas 07 y 09 (primeras herramientas):
-- `FlujoHerramienta` importa el registro en el navegador. Cada herramienta debe cargar sus dependencias pesadas con `await import(...)` dentro de `ejecutar`, para que no lleguen a todas las páginas.
+Para cerrar la tarea 07 (a mano, en un navegador real; las pruebas automáticas corren en Node y happy-dom, sin worker ni canvas de verdad):
+- Que la unión corra en el worker y la página siga respondiendo mientras tanto, y que las miniaturas se pinten sin ninguna petición a otro dominio (pestaña de red).
+- Reordenar arrastrando con ratón y con el dedo en un móvil, y con el teclado y los botones subir, bajar y quitar.
+- Con un lector de pantalla real: las instrucciones del asa y los anuncios al coger, mover, soltar y cancelar.
+- La lista con miniaturas a 360 px de ancho.
+
+Para la tarea 08 (errores claros):
+- Unir aún no pasa `password: ""`, así que un PDF cifrado solo con contraseña de propietario (se abre sin pedir nada) falla con el error genérico. Decidir si se unen y con qué mensaje, y distinguir el caso «hace falta contraseña» para decir «PDF protegido» (ver la [decisión 0004](decisiones/0004-unir-con-cantoo-pdf-lib.md)).
 
 Para la tarea 09 (sistema de trabajos):
 - Los registros de acceso de uvicorn escriben la ruta y la consulta completas. En la imagen ya van desactivados (`--no-access-log`); el servidor de desarrollo los sigue escribiendo. Si se sustituyen por un registro propio, solo con lo permitido.
@@ -109,7 +119,7 @@ Para la tarea 09 (sistema de trabajos):
 - Borrar la carpeta del trabajo en cuanto falle, sin esperar a los 15 minutos.
 - Servir las descargas con `Content-Disposition: attachment` y `X-Content-Type-Options: nosniff`.
 - En la web, traducir el `donde` y los códigos de error que mande el servidor sin aceptar valores desconocidos.
-- No exponer ninguna herramienta real antes de que se cuenten las páginas (tarea 11). Hoy se validan el número de archivos, el tamaño y la cabecera `%PDF-`, pero no las páginas: llegan con pdf-lib en la web (tareas 07 y 08) y con pikepdf en el servidor (tarea 11).
+- No exponer ninguna herramienta real antes de que se cuenten las páginas (tarea 11). Hoy el servidor valida el número de archivos, el tamaño y la cabecera `%PDF-`, pero no las páginas: llegan con pikepdf (tarea 11). En la web ya las cuenta unir en su motor (tarea 07).
 
 Para la tarea 16 (proveedor de IA):
 - La red `interna` tiene `internal: true`: hoy ningún contenedor sale a internet. El modo Preciso necesitará una red de salida solo para `api`, sin quitar `internal` a la interna.
@@ -119,6 +129,7 @@ Para la tarea 17 (consentimiento del modo Preciso):
 
 Para la tarea 18 (límites y cabeceras de seguridad):
 - La CSP debe incluir `connect-src 'self'` y `form-action 'self'`.
+- Por la herramienta de unir (tarea 07): `img-src 'self' blob:` para las miniaturas; `worker-src 'self'`, comprobando que basta con los workers de Turbopack (cargan sus trozos con `importScripts` desde `/_next/static`), y `script-src` sin `'unsafe-eval'` (pdf.js 6 ya no usa `eval`).
 - Next guarda en un `Map` sin límite (`SharedCacheControls`) una entrada por cada ruta distinta: unos 0,6 KB con rutas cortas, más con rutas largas (Caddy corta en 512 caracteres). Con muchísimas URL inventadas bajo `/herramientas/*`, la web puede agotar sus 512 MB y reiniciarse. Opciones: rechazar los ids que no están en el registro antes de que Next pinte (un `src/proxy.ts` que reescriba a una ruta fija, que además arregla el 404 en blanco apuntado arriba) y límites por IP también para la web.
 - Caddy pasa `CF-Connecting-IP` y `X-Real-IP` tal como llegan. Hace falta una red propia para el conector del túnel y el proxy, `trusted_proxies` con el conector y `client_ip_headers CF-Connecting-IP`. En uvicorn, nunca `--forwarded-allow-ips '*'`.
 

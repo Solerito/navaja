@@ -15,7 +15,7 @@ import {
   type HerramientaNavegador,
   type Resultado,
 } from "@/herramientas/contrato";
-import { ejemploNavegador } from "@/herramientas/ejemplo-navegador";
+import { herramientaDePrueba as ejemploNavegador } from "@/herramientas/pruebas/herramienta-de-prueba";
 import { crearPdfDePrueba } from "@/herramientas/pruebas/pdf-de-prueba";
 import { textos } from "@/textos/es";
 import { Flujo } from "./flujo-herramienta";

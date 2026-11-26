@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ErrorHerramienta,
   ejecutarHerramienta,
@@ -54,8 +54,16 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
   const { ficha } = herramienta;
   const { minimoArchivos, maximoArchivos } = ficha.entrada;
   const tamanoMaximo = formatearTamano(ficha.limites.tamanoMaximoBytes);
+  const { tamanoTotalMaximoBytes } = ficha.limites;
+  const tamanoTotalMaximo =
+    tamanoTotalMaximoBytes === undefined
+      ? undefined
+      : formatearTamano(tamanoTotalMaximoBytes);
   // Las de servidor llegan con el sistema de trabajos (tarea 09).
   const disponible = esDeNavegador(herramienta);
+  const ListaPropia = esDeNavegador(herramienta)
+    ? herramienta.listaArchivos
+    : undefined;
 
   const [archivos, setArchivos] = useState<readonly ArchivoElegido[]>([]);
   const [rechazos, setRechazos] = useState(SIN_RECHAZOS);
@@ -162,10 +170,29 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
     // Con un solo archivo permitido, elegir otro válido sustituye al anterior.
     const actuales = archivosActuales.current;
     const base = maximoArchivos === 1 && validos.length > 0 ? [] : actuales;
-    const entran = validos.slice(0, Math.max(maximoArchivos - base.length, 0));
-    if (entran.length < validos.length) {
+    const caben = validos.slice(0, Math.max(maximoArchivos - base.length, 0));
+    if (caben.length < validos.length) {
       mensajes.push(textos.subida.rechazos.demasiados(maximoArchivos));
     }
+    // Con tope para el total, entra cada archivo que todavía quepa.
+    let total = base.reduce((suma, { archivo }) => suma + archivo.size, 0);
+    const entran = caben.filter((archivo) => {
+      if (
+        tamanoTotalMaximoBytes !== undefined &&
+        tamanoTotalMaximo !== undefined &&
+        total + archivo.size > tamanoTotalMaximoBytes
+      ) {
+        mensajes.push(
+          textos.subida.rechazos.totalDemasiadoGrande(
+            archivo.name,
+            tamanoTotalMaximo,
+          ),
+        );
+        return false;
+      }
+      total += archivo.size;
+      return true;
+    });
     const elegidos = entran.map((archivo) => ({
       id: siguienteId.current++,
       archivo,
@@ -188,6 +215,26 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
     }
     // El botón «Quitar» desaparece con su fila.
     campo.current?.focus();
+  }
+
+  /** Lleva un archivo a otra posición (desde 0). Lo usan las listas que ordenan. */
+  function mover(id: number, posicion: number) {
+    const actuales = archivosActuales.current;
+    const desde = actuales.findIndex((elegido) => elegido.id === id);
+    const movido = actuales[desde];
+    if (movido === undefined) {
+      return;
+    }
+    const hasta = Math.min(Math.max(posicion, 0), actuales.length - 1);
+    const nombre = movido.archivo.name;
+    if (hasta === desde) {
+      anunciar(textos.subida.sinMover(nombre, desde + 1, actuales.length));
+      return;
+    }
+    const lista = actuales.filter((elegido) => elegido.id !== id);
+    lista.splice(hasta, 0, movido);
+    fijarArchivos(lista);
+    anunciar(textos.subida.movido(nombre, hasta + 1, lista.length));
   }
 
   async function procesar() {
@@ -310,12 +357,29 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
                 minimoArchivos,
                 maximoArchivos,
                 tamanoMaximo,
+                ficha.limites.paginasMaximas,
+                tamanoTotalMaximo,
               )}
               onArchivos={anadir}
               ref={campo}
               varios={maximoArchivos > 1}
             />
-            <ListaArchivos archivos={archivos} onQuitar={quitar} />
+            {archivos.length === 0 ? null : ListaPropia === undefined ? (
+              <ListaArchivos archivos={archivos} onQuitar={quitar} />
+            ) : (
+              // Mientras llega la lista propia (se carga aparte), la genérica.
+              <Suspense
+                fallback={
+                  <ListaArchivos archivos={archivos} onQuitar={quitar} />
+                }
+              >
+                <ListaPropia
+                  archivos={archivos}
+                  onMover={mover}
+                  onQuitar={quitar}
+                />
+              </Suspense>
+            )}
             <div>
               <button
                 className="boton boton-principal w-full sm:w-auto"

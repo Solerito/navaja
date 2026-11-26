@@ -4,9 +4,7 @@ Caja de herramientas de PDF: una web en español y sin cuentas donde subes un PD
 
 ## Estado
 
-En construcción. Por ahora solo está montada la base del proyecto; todavía no hay ninguna herramienta de PDF. El avance está en [`docs/tareas.md`](docs/tareas.md) y el diseño en [`docs/arquitectura.md`](docs/arquitectura.md).
-
-Las primeras herramientas previstas son unir PDF, comprimir y convertir PDF a Markdown.
+En construcción. La primera herramienta es unir PDF: se hace entera en el navegador, con miniaturas para ordenar los archivos. Después vendrán comprimir y convertir PDF a Markdown. El avance está en [`docs/tareas.md`](docs/tareas.md) y el diseño en [`docs/arquitectura.md`](docs/arquitectura.md).
 
 ## Ejecutar en local
 

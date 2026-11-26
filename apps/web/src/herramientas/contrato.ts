@@ -1,3 +1,4 @@
+import type { ComponentType } from "react";
 import { textos } from "@/textos/es";
 import type { CodigoError, Donde } from "./tipos";
 
@@ -16,7 +17,11 @@ export interface Ficha<D extends Donde = Donde> {
     readonly maximoArchivos: number;
   };
   readonly limites: {
+    /** Por archivo. */
     readonly tamanoMaximoBytes: number;
+    /** Sumando todos los archivos; sin él, solo cuenta el límite por archivo. */
+    readonly tamanoTotalMaximoBytes?: number;
+    /** Sumando todos los archivos (con uno solo, las de ese archivo). */
     readonly paginasMaximas: number;
   };
 }
@@ -33,10 +38,33 @@ export interface Resultado {
   readonly datos: Blob;
 }
 
+/** Un archivo elegido en la interfaz, en el orden en que se procesará. */
+export interface ArchivoElegido {
+  /** Clave estable para React: dos archivos pueden llamarse igual. */
+  readonly id: number;
+  readonly archivo: File;
+}
+
+/** Lo que recibe la lista de archivos elegidos, la genérica o la propia de una herramienta. */
+export interface PropiedadesListaArchivos {
+  readonly archivos: readonly ArchivoElegido[];
+  onQuitar(id: number): void;
+  /** Lleva el archivo a `posicion` (desde 0). El flujo cambia el orden y lo anuncia. */
+  onMover(id: number, posicion: number): void;
+}
+
 /** Herramienta que se ejecuta entera en el navegador: el archivo no sale del equipo. */
 export interface HerramientaNavegador<Opciones = unknown> {
   readonly ficha: Ficha<"navegador">;
   readonly opcionesPorDefecto: Opciones;
+  /**
+   * Lista propia de los archivos elegidos (por ejemplo, con miniaturas y para
+   * ordenarlos). Sin ella, el flujo usa la genérica. Se carga con `lazy()`
+   * desde un módulo con "use client" (como `unir/lista.ts`): si el `import()`
+   * quedara a la vista de la página de servidor, que también lee el registro,
+   * el componente y sus dependencias irían a todas las páginas.
+   */
+  readonly listaArchivos?: ComponentType<PropiedadesListaArchivos>;
   ejecutar(
     archivos: readonly File[],
     opciones: Opciones,
@@ -127,7 +155,25 @@ export async function validarEntrada(
   for (const archivo of archivos) {
     await validarArchivo(ficha, archivo);
   }
-  // Las páginas y los PDF protegidos se comprueban con pdf-lib en las tareas 07 y 08.
+  if (superaTamanoTotal(ficha, archivos)) {
+    throw new ErrorHerramienta("total-demasiado-grande");
+  }
+  // Aquí no se cuentan las páginas: hay que leer el PDF. Las cuenta cada
+  // herramienta al procesarlo (unir, en su motor). Los PDF protegidos, en la
+  // tarea 08.
+}
+
+/** Si los archivos juntos pesan más de lo que admite la herramienta. */
+export function superaTamanoTotal(
+  ficha: Ficha,
+  archivos: readonly Blob[],
+): boolean {
+  const { tamanoTotalMaximoBytes } = ficha.limites;
+  if (tamanoTotalMaximoBytes === undefined) {
+    return false;
+  }
+  const total = archivos.reduce((suma, archivo) => suma + archivo.size, 0);
+  return total > tamanoTotalMaximoBytes;
 }
 
 /** Un resultado se puede descargar si trae nombre y un `Blob` no vacío con tipo. */

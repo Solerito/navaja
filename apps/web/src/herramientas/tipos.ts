@@ -12,5 +12,7 @@ export type CodigoError =
   | "demasiados-archivos"
   | "no-es-pdf"
   | "demasiado-grande"
+  | "total-demasiado-grande"
+  | "demasiadas-paginas"
   | "cancelado"
   | "desconocido";
