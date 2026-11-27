@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp
 
-from navaja_api.config import Config, leer_config
+from navaja_api.config import Config, leer_config, retirar_claves_del_entorno
 from navaja_api.seguridad.errores import CapturarErrores
 from navaja_api.seguridad.proceso import impedir_volcados
 from navaja_api.trabajos import rutas as rutas_trabajos
@@ -60,6 +60,8 @@ def crear_app(config: Config | None = None) -> FastAPI:
         impedir_volcados()
         configurar_bitacora()
         gestor = GestorTrabajos(config or leer_config())
+        # Ya leídas: que no las hereden los procesos de los trabajos.
+        retirar_claves_del_entorno()
         # Borra lo que quedara de otra ejecución y arranca la cola y la limpieza periódica.
         await gestor.iniciar()
         app.state.trabajos = gestor

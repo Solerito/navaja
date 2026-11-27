@@ -16,7 +16,6 @@ EstadoTrabajo = Literal["en-cola", "procesando", "terminado", "error"]
 CodigoErrorApi = (
     CodigoError
     | Literal[
-        "tiempo-agotado",
         "subida-lenta",
         "cola-llena",
         "trabajo-no-encontrado",

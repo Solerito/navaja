@@ -16,6 +16,11 @@ CodigoError = Literal[
     "no-es-pdf",
     "demasiado-grande",
     "opciones-no-validas",
+    "tiempo-agotado",
+    # Del proveedor de IA del modo Preciso (`navaja_api.ia`).
+    "ia-no-disponible",
+    "ia-cupo-agotado",
+    "ia-respuesta-no-valida",
     "desconocido",
 ]
 
@@ -26,6 +31,10 @@ MENSAJES: dict[CodigoError, str] = {
     "no-es-pdf": "Un archivo no empieza por la cabecera de PDF.",
     "demasiado-grande": "Un archivo supera el tamaño máximo.",
     "opciones-no-validas": "Las opciones no son válidas para la herramienta.",
+    "tiempo-agotado": "La herramienta ha pasado de su tiempo máximo.",
+    "ia-no-disponible": "El proveedor de IA no está disponible.",
+    "ia-cupo-agotado": "El proveedor de IA no admite más peticiones por ahora.",
+    "ia-respuesta-no-valida": "El proveedor de IA ha devuelto una respuesta que no se puede usar.",
     "desconocido": "La herramienta ha fallado.",
 }
 
