@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -10,8 +10,13 @@ import { afterEach, describe, expect, it } from "vitest";
  * Propiedades de `infra/` y de la imagen de la web que no se ven sin Docker:
  * qué se publica, el endurecimiento de los contenedores, que nada se guarda en
  * disco ni en registros de acceso y que los puertos encajan entre archivos.
+ * También la CI (`.github/workflows/ci.yml`): permisos, acciones fijadas y que
+ * sus versiones e imágenes cuadran con los Dockerfile y compose.
  * Los YAML se leen con búsquedas por sangría, sin librería: bastan para estos
- * archivos (sangría de dos espacios, sin bloques de texto multilínea).
+ * archivos (sangría de dos espacios). Los bloques `run: |` de la CI quedan
+ * dentro de su clave por sangría y se leen aparte, sobre el texto original.
+ * Una prueba exige que ci.yml no use nada que esa lectura entienda mal
+ * (claves entre comillas, mapeos de flujo, anclas, valores en varias líneas).
  */
 
 const RAIZ = join(import.meta.dirname, "../../..");
@@ -88,20 +93,27 @@ function efectivo(
   return valor(hijos(definicion.slice(1), 2).get(clave));
 }
 
-/** Instrucciones de la última etapa de un Dockerfile, sin comentarios. */
-function etapaFinal(ruta: string): { nombre: string; args: string }[] {
+/** Instrucciones de un Dockerfile, sin comentarios y con las líneas `\` unidas. */
+function instruccionesDockerfile(
+  ruta: string,
+): { nombre: string; args: string }[] {
   const unidas = leer(ruta)
     .split("\n")
     .filter((l) => !l.trimStart().startsWith("#"))
     .join("\n")
     .replace(/\\\n/g, " ");
-  const instrucciones = unidas
+  return unidas
     .split("\n")
     .filter((l) => l.trim())
     .map((l) => {
       const [nombre, ...resto] = l.trim().split(/\s+/);
       return { nombre: nombre.toUpperCase(), args: resto.join(" ") };
     });
+}
+
+/** Instrucciones de la última etapa de un Dockerfile, sin comentarios. */
+function etapaFinal(ruta: string): { nombre: string; args: string }[] {
+  const instrucciones = instruccionesDockerfile(ruta);
   const desde = instrucciones.findLastIndex((i) => i.nombre === "FROM");
   return instrucciones.slice(desde);
 }
@@ -432,5 +444,676 @@ describe("comprobación de salud de web", () => {
     await new Promise((fin) => servidor?.close(fin));
     servidor = undefined;
     expect(await salud(puerto)).toBe(1);
+  });
+});
+
+/** Imágenes de las líneas FROM de un Dockerfile, sin las que son etapas previas. */
+function imagenesFrom(ruta: string): string[] {
+  const etapas = new Set<string>();
+  const imagenes: string[] = [];
+  for (const linea of leer(ruta).split("\n")) {
+    const m = /^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?/i.exec(
+      linea,
+    );
+    if (!m) continue;
+    if (!etapas.has(m[1].toLowerCase())) imagenes.push(m[1]);
+    if (m[2]) etapas.add(m[2].toLowerCase());
+  }
+  return imagenes;
+}
+
+/** `imagen:etiqueta@sha256:...`: la etiqueta para leerla y el digest para fijarla. */
+const CON_DIGEST = /^[^\s@]+:[^\s@]+@sha256:[0-9a-f]{64}$/;
+
+describe("imágenes base fijadas por digest", () => {
+  it("todas las líneas FROM de la web llevan etiqueta y digest", () => {
+    const imagenes = imagenesFrom("apps/web/Dockerfile");
+    expect(imagenes.length).toBeGreaterThan(0);
+    for (const imagen of imagenes) expect(imagen).toMatch(CON_DIGEST);
+  });
+
+  it("COPY --from y RUN --mount=...,from= de la web solo usan etapas anteriores", () => {
+    // Una imagen ahí no pasaría por las líneas FROM: ni digest ni Dependabot.
+    // Los indicadores pueden ir en cualquier orden (`COPY --link --from=`).
+    const etapas = new Set<string>();
+    const origenes: string[] = [];
+    for (const { nombre, args } of instruccionesDockerfile(
+      "apps/web/Dockerfile",
+    )) {
+      if (nombre === "FROM") {
+        const etapa = /\sAS\s+(\S+)$/i.exec(args)?.[1];
+        if (etapa) etapas.add(etapa.toLowerCase());
+        continue;
+      }
+      const patron =
+        nombre === "RUN" ? /--mount=\S*?\bfrom=([^,\s]+)/gi : /--from=(\S+)/gi;
+      for (const [, origen] of args.matchAll(patron)) {
+        origenes.push(origen);
+        expect(etapas.has(origen.toLowerCase()), origen).toBe(true);
+      }
+    }
+    expect(origenes.length).toBeGreaterThan(0);
+  });
+
+  it("la imagen de Caddy lleva etiqueta y digest", () => {
+    expect(efectivo(base, "proxy", "image")).toMatch(CON_DIGEST);
+  });
+
+  it("Dependabot vigila las imágenes base y las acciones", () => {
+    const texto = lineasYaml(leer(".github/dependabot.yml")).join("\n");
+    expect(texto).toMatch(
+      /package-ecosystem: docker\n\s*directories:\n\s*- \/apps\/web\n\s*- \/apps\/api\n/,
+    );
+    expect(texto).toMatch(
+      /package-ecosystem: docker-compose\n\s*directory: \/infra\n/,
+    );
+    expect(texto).toMatch(
+      /package-ecosystem: github-actions\n\s*directory: \/\n/,
+    );
+  });
+
+  it("Dependabot espera 7 días y no propone saltos de serie de Node ni de Python", () => {
+    const texto = lineasYaml(leer(".github/dependabot.yml")).join("\n");
+    const bloques = texto.split(/\n {2}- package-ecosystem: /).slice(1);
+    expect(bloques).toHaveLength(3);
+    for (const bloque of bloques) {
+      expect(bloque).toMatch(/\n {4}cooldown:\n {6}default-days: 7(\n|$)/);
+    }
+    const docker = bloques.find((b) => b.startsWith("docker\n")) ?? "";
+    expect(docker).toMatch(
+      /\n {6}- dependency-name: node\n {8}update-types: \[version-update:semver-major\](\n|$)/,
+    );
+    expect(docker).toMatch(
+      /\n {6}- dependency-name: python\n {8}update-types: \[version-update:semver-major, version-update:semver-minor\](\n|$)/,
+    );
+  });
+});
+
+describe("imagen de la web: Dockerfile", () => {
+  const instrucciones = instruccionesDockerfile("apps/web/Dockerfile");
+
+  it("sin directiva `# syntax=`, que descargaría un frontend sin fijar", () => {
+    expect(leer("apps/web/Dockerfile")).not.toMatch(/^\s*#\s*syntax\s*=/im);
+  });
+
+  it("la etapa final lleva el origen y la licencia del repo", () => {
+    const etiquetas = etapaFinal("apps/web/Dockerfile")
+      .filter((i) => i.nombre === "LABEL")
+      .map((i) => i.args)
+      .join(" ");
+    expect(instrucciones.length).toBeGreaterThan(0);
+    expect(etiquetas).toContain(
+      'org.opencontainers.image.source="https://github.com/Solerito/navaja"',
+    );
+    const licencia = /org\.opencontainers\.image\.licenses="([^"]+)"/.exec(
+      etiquetas,
+    )?.[1];
+    expect(leer("LICENSE")).toMatch(
+      /GNU AFFERO GENERAL PUBLIC LICENSE\s+Version 3,/,
+    );
+    expect(licencia).toMatch(/^AGPL-3\.0-(only|or-later)$/);
+    // El mismo propietario que las imágenes de producción (GHCR, en minúsculas).
+    const propietario = /^ghcr\.io\/([\w.-]+)\//.exec(
+      valor(produccion.servicios.get("web")?.get("image")) ?? "",
+    )?.[1];
+    expect(etiquetas.toLowerCase()).toContain(
+      `https://github.com/${propietario}/navaja"`,
+    );
+  });
+});
+
+const CI = leer(".github/workflows/ci.yml");
+const ciRaiz = hijos(lineasYaml(CI), 0);
+const lineasTrabajos = hijos(ciRaiz.get("jobs")?.slice(1) ?? [], 2);
+const trabajos = new Map(
+  [...lineasTrabajos].map(([nombre, lineas]) => [
+    nombre,
+    hijos(lineas.slice(1), 4),
+  ]),
+);
+
+/** Pasos de un job: las líneas de cada elemento de `steps`. */
+function pasos(trabajo: string): string[][] {
+  const resultado: string[][] = [];
+  let dentro = false;
+  for (const linea of lineasTrabajos.get(trabajo)?.slice(1) ?? []) {
+    const n = sangria(linea);
+    if (n <= 4) {
+      dentro = linea.trim() === "steps:";
+    } else if (dentro && n === 6 && linea.trimStart().startsWith("- ")) {
+      resultado.push([linea]);
+    } else if (dentro && n > 6) {
+      resultado.at(-1)?.push(linea);
+    }
+  }
+  return resultado;
+}
+
+/** Valor de una clave dentro de un paso (`uses`, `node-version`...). */
+function campo(paso: string[] | undefined, clave: string): string | undefined {
+  const patron = new RegExp(`^\\s*(?:-\\s+)?${clave}:\\s*(.*)$`);
+  for (const linea of paso ?? []) {
+    const m = patron.exec(linea);
+    if (m) return m[1].trim();
+  }
+  return undefined;
+}
+
+/** Las líneas de debajo de `with:` en un paso: las entradas de la acción. */
+function entradas(paso: string[] | undefined): string[] {
+  const resultado: string[] = [];
+  let columna = -1;
+  for (const linea of paso ?? []) {
+    const m = /^(\s*)(-\s+)?with:$/.exec(linea);
+    if (m) {
+      columna = m[1].length + (m[2]?.length ?? 0);
+    } else if (columna >= 0 && sangria(linea) > columna) {
+      resultado.push(linea);
+    } else {
+      columna = -1;
+    }
+  }
+  return resultado;
+}
+
+/** El `if` de un job que solo corre en pull requests. */
+const SOLO_PULL_REQUEST = "github.event_name == 'pull_request'";
+
+const usa = (paso: string[], accion: string) =>
+  campo(paso, "uses")?.startsWith(`${accion}@`) ?? false;
+
+/**
+ * El texto de cada `run:` sin tocar, con todas las líneas de más sangría que
+ * la clave: las de un bloque `|` y también las de un valor plano partido.
+ * El `run:` de `defaults:` no es una orden (solo lleva `working-directory`).
+ */
+function bloquesRun(texto: string): string[] {
+  const lineas = texto.split("\n");
+  const bloques: string[] = [];
+  lineas.forEach((linea, i) => {
+    const m = /^(\s*)(-\s+)?run:\s*(.*)$/.exec(linea);
+    if (!m) return;
+    const columna = m[1].length + (m[2]?.length ?? 0);
+    const padre = lineas
+      .slice(0, i)
+      .findLast(
+        (l) =>
+          l.trim() !== "" &&
+          !l.trimStart().startsWith("#") &&
+          sangria(l) < columna,
+      );
+    if (!m[2] && padre && /^\s*defaults:\s*(#.*)?$/.test(padre)) return;
+    const bloque = [m[3]];
+    for (const siguiente of lineas.slice(i + 1)) {
+      if (siguiente.trim() !== "" && sangria(siguiente) <= columna) break;
+      bloque.push(siguiente);
+    }
+    bloques.push(bloque.join("\n"));
+  });
+  return bloques;
+}
+
+/** Líneas sin comentarios ni vacías, saltando el contenido de los `run: |`. */
+function lineasFueraDeRun(texto: string): string[] {
+  const resultado: string[] = [];
+  let columna = -1;
+  for (const cruda of texto.split("\n")) {
+    if (columna >= 0 && (cruda.trim() === "" || sangria(cruda) > columna)) {
+      continue;
+    }
+    columna = -1;
+    const linea = cruda.replace(/(^|\s)#.*$/, "").trimEnd();
+    if (linea.trim() === "") continue;
+    resultado.push(linea);
+    const m = /^(\s*)(-\s+)?run:\s*[|>][-+]?$/.exec(linea);
+    if (m) columna = m[1].length + (m[2]?.length ?? 0);
+  }
+  return resultado;
+}
+
+/**
+ * Valor que el lector por sangría entiende: vacío, plano, entre comillas en
+ * una línea y sin escapes, o una lista `[a, b]`. Fuera quedan los mapeos de
+ * flujo, anclas, alias, etiquetas `!`, claves complejas `?` y bloques.
+ */
+const VALOR_SENCILLO =
+  /^(?:|[^\s{}[\]&*!?|>"'%@`,#].*|"[^"\\]*"|'[^']*'|\[[^[\]{}"'\\]*\])$/;
+
+/**
+ * Lo que el lector por sangría de estas pruebas leería mal: líneas que no son
+ * `clave: valor` con clave sin comillas, sangría que no es de dos en dos,
+ * claves repetidas en un mismo mapeo y valores no sencillos. Con todo eso
+ * fuera, `hijos`, `pasos` y `bloquesRun` ven lo mismo que GitHub.
+ */
+function yamlNoSencillo(texto: string): string[] {
+  const problemas: string[] = [];
+  const pila: { columna: number; claves: Set<string> }[] = [];
+  for (const linea of lineasFueraDeRun(texto)) {
+    const m = /^( *)(- )?([A-Za-z_][\w-]*):(?: +(.*))?$/.exec(linea);
+    if (!m) {
+      problemas.push(`no es «clave: valor»: ${linea}`);
+      continue;
+    }
+    const [, espacios, guion = "", clave, contenido = ""] = m;
+    const columna = espacios.length + guion.length;
+    while ((pila.at(-1)?.columna ?? -1) > columna) pila.pop();
+    if (guion && pila.at(-1)?.columna === columna) pila.pop();
+    const padre = pila.at(-1);
+    if (!padre || padre.columna < columna) {
+      const esperada = padre ? padre.columna + (guion ? 4 : 2) : 0;
+      if (columna !== esperada) problemas.push(`sangría inesperada: ${linea}`);
+      pila.push({ columna, claves: new Set() });
+    }
+    const mapeo = pila[pila.length - 1];
+    if (mapeo.claves.has(clave)) problemas.push(`clave repetida: ${linea}`);
+    mapeo.claves.add(clave);
+    const bloqueRun = clave === "run" && /^[|>][-+]?$/.test(contenido);
+    if (!bloqueRun && !VALOR_SENCILLO.test(contenido)) {
+      problemas.push(`valor no sencillo: ${linea}`);
+    }
+  }
+  return problemas;
+}
+
+describe("CI: cadena de suministro", () => {
+  it("no hay más workflows que ci.yml", () => {
+    // Las demás pruebas solo leen ci.yml: otro archivo se saltaría todas.
+    expect(readdirSync(join(RAIZ, ".github/workflows"))).toEqual(["ci.yml"]);
+  });
+
+  it("ci.yml usa solo el YAML sencillo que estas pruebas saben leer", () => {
+    // Una clave entre comillas o con escapes (`"pull_request_target":`),
+    // un mapeo de flujo (`- { run: ... }`) o un valor partido en varias
+    // líneas pasarían por delante de las búsquedas por texto y por sangría.
+    expect(yamlNoSencillo(CI)).toEqual([]);
+  });
+
+  it("solo acciones oficiales, fijadas por el SHA completo y con su versión", () => {
+    const usos = [...CI.matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)(.*)$/gm)];
+    expect(usos.length).toBeGreaterThan(0);
+    for (const [, accion, resto] of usos) {
+      expect(accion).toMatch(
+        /^(actions\/[\w.-]+|docker\/[\w.-]+|astral-sh\/setup-uv)@[0-9a-f]{40}$/,
+      );
+      expect(resto.trim()).toMatch(/^# v\d+\.\d+\.\d+$/);
+    }
+  });
+
+  it("solo se dispara con pull requests y con push a main", () => {
+    const eventos = hijos(ciRaiz.get("on")?.slice(1) ?? [], 2);
+    expect([...eventos.keys()].sort()).toEqual(["pull_request", "push"]);
+    expect(valor(eventos.get("push"))).toBe("branches: [main]");
+    // Sin comentarios: la cabecera del archivo nombra lo que no se usa.
+    expect(lineasYaml(CI).join("\n")).not.toMatch(
+      /pull_request_target|workflow_run/,
+    );
+  });
+
+  it("arriba solo lectura; escribir paquetes, solo en el job que publica", () => {
+    expect(valor(ciRaiz.get("permissions"))).toBe("contents: read");
+    const conPermisos = [...trabajos]
+      .filter(([, claves]) => claves.has("permissions"))
+      .map(([nombre]) => nombre);
+    expect(conPermisos).toEqual(["publicar"]);
+    expect(valor(trabajos.get("publicar")?.get("permissions"))).toBe(
+      "contents: read\npackages: write",
+    );
+    expect(lineasYaml(CI).filter((l) => /:\s*write\b/.test(l))).toHaveLength(1);
+  });
+
+  it("el job que publica solo corre con un push a main y tras los demás", () => {
+    const publicar = trabajos.get("publicar");
+    expect(valor(publicar?.get("if"))).toBe(
+      "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+    );
+    const necesita = (valor(publicar?.get("needs")) ?? "")
+      .replace(/^\[|\]$/g, "")
+      .split(",")
+      .map((n) => n.trim());
+    for (const [nombre, claves] of trabajos) {
+      if (nombre === "publicar") continue;
+      // Un job que solo corre en pull requests no puede ser requisito: en
+      // `main` se saltaría y GitHub saltaría también `publicar`.
+      if (valor(claves.get("if")) === SOLO_PULL_REQUEST) {
+        expect(necesita).not.toContain(nombre);
+      } else {
+        expect(claves.has("if")).toBe(false);
+        expect(necesita).toContain(nombre);
+      }
+    }
+  });
+
+  it("contenedores solo corre en pull requests", () => {
+    expect(valor(trabajos.get("contenedores")?.get("if"))).toBe(
+      SOLO_PULL_REQUEST,
+    );
+  });
+
+  it("publicar repite todo lo de contenedores antes de iniciar sesión y publicar", () => {
+    const comprobacion = pasos("contenedores");
+    const publicacion = pasos("publicar");
+    expect(comprobacion.length).toBeGreaterThan(3);
+    // Los mismos pasos, iguales y en el mismo orden (sin comentarios).
+    expect(publicacion.slice(0, comprobacion.length)).toEqual(comprobacion);
+    const ordenes = comprobacion.map((p) => bloquesRun(p.join("\n"))[0] ?? "");
+    expect(ordenes).toContain(
+      "docker compose up --build --wait --wait-timeout 180",
+    );
+    expect(ordenes).toContain(
+      "bash ../.github/scripts/comprobar-contenedores.sh",
+    );
+    expect(valor(trabajos.get("publicar")?.get("defaults"))).toBe(
+      valor(trabajos.get("contenedores")?.get("defaults")),
+    );
+    // Lo que viene después (etiqueta, inicio de sesión y publicación) solo
+    // corre si todo lo anterior ha pasado: ningún `if` que lo fuerce.
+    const despues = publicacion.slice(comprobacion.length);
+    expect(despues.some((p) => usa(p, "docker/login-action"))).toBe(true);
+    for (const paso of despues) expect(campo(paso, "if")).toBeUndefined();
+  });
+
+  it("ningún otro job inicia sesión en un registro ni ve el token", () => {
+    // La única acción de Docker es la de iniciar sesión, solo en `publicar`.
+    expect(
+      [...CI.matchAll(/^\s*(?:-\s+)?uses:\s*(docker\/[\w.-]+)@/gm)].map(
+        (m) => m[1],
+      ),
+    ).toEqual(["docker/login-action"]);
+    for (const nombre of trabajos.keys()) {
+      if (nombre === "publicar") continue;
+      for (const paso of pasos(nombre)) {
+        expect(usa(paso, "docker/login-action")).toBe(false);
+      }
+      // En todo el job, también en su `env:`, y con las dos formas del token.
+      expect(lineasTrabajos.get(nombre)?.join("\n")).not.toMatch(
+        /secrets\.|github\.token/,
+      );
+    }
+  });
+
+  it("nadie inicia sesión desde un `run:` ni desde el script", () => {
+    const script = leer(".github/scripts/comprobar-contenedores.sh");
+    for (const texto of [...bloquesRun(CI), script]) {
+      expect(texto).not.toMatch(/\blogin\b|--password|\bbuildx\b/i);
+    }
+    expect(script).not.toMatch(/push/i);
+  });
+
+  it("checkout no guarda las credenciales en el repo", () => {
+    const checkouts = [...trabajos.keys()]
+      .flatMap((nombre) => pasos(nombre))
+      .filter((paso) => usa(paso, "actions/checkout"));
+    expect(checkouts).toHaveLength(trabajos.size);
+    for (const paso of checkouts) {
+      // Bajo `with:`: en `env:` del paso la acción no lo vería.
+      expect(campo(entradas(paso), "persist-credentials")).toBe("false");
+    }
+  });
+
+  it("sin expresiones de GitHub Actions dentro de `run:`", () => {
+    const bloques = bloquesRun(CI);
+    // Las órdenes de los cuatro jobs; el `run:` de `defaults:` no cuenta.
+    expect(bloques.length).toBeGreaterThanOrEqual(18);
+    expect(bloques.join("\n")).not.toContain("working-directory:");
+    for (const bloque of bloques) expect(bloque).not.toContain("${{");
+  });
+
+  it("`defaults:` solo fija la carpeta de trabajo", () => {
+    for (const claves of trabajos.values()) {
+      const defecto = valor(claves.get("defaults"));
+      if (defecto === undefined) continue;
+      expect(defecto).toMatch(/^run:\nworking-directory: [\w./-]+$/);
+    }
+  });
+
+  it("la web se construye sin telemetría de Next", () => {
+    const entorno = (valor(trabajos.get("web")?.get("env")) ?? "").split("\n");
+    expect(entorno).toContain('NEXT_TELEMETRY_DISABLED: "1"');
+  });
+
+  it("cada job tiene un tiempo máximo y los pull requests se cancelan", () => {
+    expect(trabajos.size).toBeGreaterThan(0);
+    for (const claves of trabajos.values()) {
+      const minutos = Number(valor(claves.get("timeout-minutes")));
+      expect(minutos).toBeGreaterThan(0);
+      expect(minutos).toBeLessThanOrEqual(30);
+    }
+    const concurrencia = valor(ciRaiz.get("concurrency")) ?? "";
+    expect(concurrencia).toContain("github.event.pull_request.number");
+    expect(concurrencia).toContain("cancel-in-progress: true");
+  });
+});
+
+describe("CI: versiones e imágenes", () => {
+  const VERSION = /^\d+\.\d+\.\d+$/;
+
+  it("Node: la misma versión exacta que el Dockerfile de la web", () => {
+    const versiones = new Set(
+      imagenesFrom("apps/web/Dockerfile").map(
+        (imagen) => /^node:([^-@]+)-/.exec(imagen)?.[1],
+      ),
+    );
+    expect(versiones.size).toBe(1);
+    const [version] = versiones;
+    expect(version).toMatch(VERSION);
+    const paso = pasos("web").find((p) => usa(p, "actions/setup-node"));
+    expect(campo(entradas(paso), "node-version")).toBe(version);
+  });
+
+  it("uv: la misma versión exacta que el Dockerfile de la API", () => {
+    const version = imagenesFrom("apps/api/Dockerfile")
+      .map((imagen) => /^ghcr\.io\/astral-sh\/uv:([^@]+)@/.exec(imagen)?.[1])
+      .find(Boolean);
+    expect(version).toMatch(VERSION);
+    const paso = pasos("api").find((p) => usa(p, "astral-sh/setup-uv"));
+    expect(campo(entradas(paso), "version")).toBe(version);
+    // El sha256 del binario descargado: setup-uv lo comprueba.
+    expect(campo(entradas(paso), "checksum")).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("Python: el mismo que la imagen de la API, sin que uv descargue otro", () => {
+    const versiones = new Set(
+      imagenesFrom("apps/api/Dockerfile")
+        .map((imagen) => /^python:(\d+\.\d+\.\d+)-/.exec(imagen)?.[1])
+        .filter(Boolean),
+    );
+    expect(versiones.size).toBe(1);
+    const [version] = versiones;
+    expect(version).toMatch(VERSION);
+    const paso = pasos("api").find((p) => usa(p, "actions/setup-python"));
+    expect(campo(entradas(paso), "python-version")).toBe(version);
+    const entorno = (valor(trabajos.get("api")?.get("env")) ?? "").split("\n");
+    expect(entorno).toContain(`UV_PYTHON: ${version}`);
+    expect(entorno).toContain("UV_PYTHON_DOWNLOADS: never");
+  });
+
+  it("la API instala Ghostscript antes de las pruebas, que lo exigen en la CI", () => {
+    const lista = pasos("api");
+    const instalar = lista.findIndex((p) =>
+      /apt-get install -y --no-install-recommends ghostscript$/.test(
+        campo(p, "run") ?? "",
+      ),
+    );
+    const pruebas = lista.findIndex((p) => campo(p, "run") === "uv run pytest");
+    expect(instalar).toBeGreaterThan(-1);
+    expect(pruebas).toBeGreaterThan(instalar);
+    // Las pruebas que necesitan `gs` solo fallan (en vez de saltarse) con `CI`,
+    // que GitHub define: nadie debe quitarla en el job.
+    const entorno = valor(trabajos.get("api")?.get("env")) ?? "";
+    expect(entorno).not.toMatch(/^CI:/m);
+  });
+
+  it("la etiqueta tiene el formato del ejemplo de NAVAJA_ETIQUETA", () => {
+    const ejemplo =
+      /^NAVAJA_ETIQUETA=(\S+)$/m.exec(leer("infra/.env.example"))?.[1] ?? "";
+    const [, prefijoEjemplo, hexEjemplo] =
+      /^(.*-)([0-9a-f]+)$/.exec(ejemplo) ?? [];
+    expect(hexEjemplo).toBeDefined();
+    const paso = pasos("publicar").find((p) => campo(p, "id") === "etiqueta");
+    // La orden entera: sin sufijos ni una segunda línea que la sobrescriba.
+    const calculo =
+      /^echo "etiqueta=([\w-]*)\$\{GITHUB_SHA::(\d+)\}" >> "\$GITHUB_OUTPUT"$/.exec(
+        bloquesRun(paso?.join("\n") ?? "")[0] ?? "",
+      );
+    expect(calculo?.[1]).toBe(prefijoEjemplo);
+    expect(Number(calculo?.[2])).toBe(hexEjemplo?.length);
+  });
+
+  it("publica, con esa etiqueta, las imágenes comprobadas con los nombres de producción", () => {
+    const produccionDe = (app: string) =>
+      /^(\S+):\$\{NAVAJA_ETIQUETA:\?/.exec(
+        valor(produccion.servicios.get(app)?.get("image")) ?? "",
+      )?.[1];
+    const localDe = (app: string) =>
+      valor(local.servicios.get(app)?.get("image"));
+    expect(produccionDe("web")).toBeDefined();
+    expect(produccionDe("api")).toBeDefined();
+    // En todo el archivo, sin comentarios quitados: solo estos dos `push`.
+    const empujes = bloquesRun(CI)
+      .flatMap((bloque) => bloque.split("\n"))
+      .filter((linea) => /push/i.test(linea))
+      .map((linea) => linea.trim());
+    expect(empujes).toEqual([
+      `docker push "${produccionDe("web")}:$ETIQUETA"`,
+      `docker push "${produccionDe("api")}:$ETIQUETA"`,
+    ]);
+    // El paso que publica, entero: cada imagen es la local que se ha comprobado.
+    const paso = pasos("publicar").find((p) =>
+      (bloquesRun(p.join("\n"))[0] ?? "").includes("docker push"),
+    );
+    const orden = (bloquesRun(paso?.join("\n") ?? "")[0] ?? "")
+      .split("\n")
+      .map((linea) => linea.trim())
+      .filter((linea) => linea !== "" && linea !== "|");
+    expect(orden).toEqual([
+      "set -euo pipefail",
+      ...["web", "api"].flatMap((app) => [
+        `docker tag ${localDe(app)} "${produccionDe(app)}:$ETIQUETA"`,
+        `docker push "${produccionDe(app)}:$ETIQUETA"`,
+      ]),
+    ]);
+    expect(campo(paso, "ETIQUETA")).toBe(
+      `\${{ steps.etiqueta.outputs.etiqueta }}`,
+    );
+    expect(lineasYaml(CI).join("\n")).not.toMatch(/latest/);
+  });
+});
+
+describe("CI: script de comprobación de los contenedores", () => {
+  const script = leer(".github/scripts/comprobar-contenedores.sh");
+
+  it("es bash y corta al primer fallo", () => {
+    expect(script.startsWith("#!/usr/bin/env bash\n")).toBe(true);
+    expect(script).toMatch(/^set -euo pipefail$/m);
+  });
+
+  it("comprueba lo que pide «Para cerrar la fase 0»", () => {
+    for (const orden of [
+      "caddy validate --config /etc/caddy/Caddyfile",
+      'comprobar 200 "$base/"',
+      'comprobar 200 "$base/api/salud"',
+      "comprobar 414 ",
+      'comprobar 404 "$base/_next/image',
+      "docker compose stop web",
+      'comprobar 502 "$base/"',
+      'comprobar 502 --head "$base/"',
+      "comprobar 502 --data ",
+      "docker compose stop api",
+      'comprobar 502 "$base/api/salud"',
+    ]) {
+      expect(script).toContain(orden);
+    }
+    // `--data` ya es un POST.
+    expect(script).not.toMatch(/-X\s*POST/);
+  });
+  it("hace un trabajo de punta a punta con la herramienta de ejemplo", () => {
+    for (const orden of [
+      "comprobar 202 --data-binary ",
+      "-H 'Content-Type: application/pdf'",
+      '"$base/api/trabajos?herramienta=ejemplo-servidor"',
+      'comprobar 200 "$base/api/trabajos/$id"',
+      'contiene \'"estado":"terminado"\'',
+      'comprobar 200 "$base/api/trabajos/$id/resultado"',
+      'cmp -s "$cuerpo" "$pdf"',
+      "^x-content-type-options: nosniff",
+      'comprobar 404 "$base/api/trabajos/$id/resultado"',
+    ]) {
+      expect(script).toContain(orden);
+    }
+    // El trabajo va antes de parar la API.
+    expect(script.indexOf("herramienta=ejemplo-servidor")).toBeLessThan(
+      script.indexOf("docker compose stop api"),
+    );
+  });
+
+  it("comprime de punta a punta con Ghostscript dentro del contenedor", () => {
+    for (const orden of [
+      '"$base/api/trabajos?herramienta=comprimir"',
+      'comprobar 200 "$base/api/trabajos/$id_comprimir"',
+      `contiene '"aviso":"original-devuelto"'`,
+      'comprobar 200 "$base/api/trabajos/$id_comprimir/resultado"',
+      'cmp -s "$cuerpo" "$pdf_comprimir"',
+      "grep -qF 'herramienta=comprimir' \"$registros\"",
+      'for secreto in "$id_comprimir" "$(basename "$pdf_comprimir")"; do',
+    ]) {
+      expect(script).toContain(orden);
+    }
+    // Antes de parar la API.
+    expect(script.indexOf("herramienta=comprimir")).toBeLessThan(
+      script.indexOf("docker compose stop api"),
+    );
+  });
+
+  it("imprime la versión de Ghostscript de la imagen, con la API en marcha", () => {
+    const orden = "docker compose exec -T api gs --version";
+    expect(script).toContain(orden);
+    expect(script.indexOf(orden)).toBeLessThan(
+      script.indexOf("docker compose stop api"),
+    );
+  });
+
+  it("tras el trabajo, los registros no llevan el id, el nombre ni el contenido", () => {
+    const registros = script.indexOf(
+      "docker compose logs --no-color api proxy",
+    );
+    expect(registros).toBeGreaterThan(-1);
+    // Después de la descarga y con los dos servicios aún en marcha.
+    expect(registros).toBeGreaterThan(
+      script.indexOf('comprobar 404 "$base/api/trabajos/$id/resultado"'),
+    );
+    expect(registros).toBeLessThan(script.indexOf("docker compose stop web"));
+    for (const orden of [
+      "grep -qF 'herramienta=ejemplo-servidor' \"$registros\"",
+      'for secreto in "$id" "$(basename "$pdf")" \'comprobacion-de-navaja\'; do',
+      'if grep -qF -- "$secreto" "$registros"; then',
+    ]) {
+      expect(script).toContain(orden);
+    }
+  });
+});
+
+describe("compose: herramienta de ejemplo", () => {
+  const variable = "NAVAJA_HERRAMIENTA_EJEMPLO";
+
+  it("solo se publica en local (y en la CI), nunca en producción", () => {
+    expect(efectivo(local, "api", "environment")).toContain(`${variable}: "1"`);
+    for (const ruta of ["infra/compose.yaml", "infra/compose.prod.yaml"]) {
+      expect(leer(ruta)).not.toContain(variable);
+    }
+  });
+});
+
+describe("compose: aislamiento de los trabajos", () => {
+  const variable = "NAVAJA_PERMITIR_SIN_LANDLOCK";
+
+  it("ningún compose permite arrancar la API sin Landlock", () => {
+    for (const ruta of [
+      "infra/compose.yaml",
+      "infra/compose.override.yaml",
+      "infra/compose.prod.yaml",
+    ]) {
+      expect(leer(ruta)).not.toContain(variable);
+    }
+    expect(efectivo(local, "api", "environment") ?? "").not.toContain(variable);
   });
 });

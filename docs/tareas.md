@@ -2,7 +2,7 @@
 
 Una rama y un pull request por tarea (`tarea/NN-nombre`). Las horas son una estimación de trabajo equivalente de una persona. El diseño está en `docs/arquitectura.md`.
 
-Estados: pendiente, en curso, en revisión (pull request abierto), fusionada.
+Estados: pendiente, en curso, en revisión (pull request abierto), fusionada, aparcada (a medias en su rama, sin pull request).
 
 ## Fase 0: cimientos
 
@@ -13,7 +13,7 @@ Estados: pendiente, en curso, en revisión (pull request abierto), fusionada.
 | 03 | Contrato y registro de herramientas en web y servidor, con una herramienta de ejemplo que pasa las pruebas de contrato | 4 | fusionada |
 | 04 | Interfaz base: inicio con tarjetas, página genérica de herramienta, zona de subida, etiquetas de privacidad, textos en `es.ts`, móvil primero | 5 | fusionada |
 | 05 | Docker: Dockerfiles, compose con Caddy, comprobaciones de salud, usuario sin privilegios | 3 | en revisión |
-| 06 | CI en GitHub Actions: lint, tipos, pruebas y construcción de imágenes | 2 | pendiente |
+| 06 | CI en GitHub Actions: lint, tipos, pruebas y construcción de imágenes | 2 | en revisión |
 
 Se cierra cuando: `docker compose up` levanta los tres contenedores sanos, la web carga en local, la herramienta de ejemplo pasa las pruebas de contrato y la CI sale en verde.
 
@@ -28,8 +28,8 @@ Se cierra cuando: `docker compose up` levanta los tres contenedores sanos, la we
 
 | N.º | Tarea | Horas | Estado |
 |---|---|---|---|
-| 09 | Sistema de trabajos: cola, estados, temporales en memoria, borrado automático, rutas de la API | 6 | pendiente |
-| 10 | Compresión con Ghostscript en tres niveles; si el resultado pesa más, se devuelve el original y se avisa | 4 | pendiente |
+| 09 | Sistema de trabajos: cola, estados, temporales en memoria, borrado automático, rutas de la API | 6 | en revisión |
+| 10 | Compresión con Ghostscript en tres niveles; si el resultado pesa más, se devuelve el original y se avisa | 4 | en revisión |
 | 11 | Validación de entrada (PDF de verdad, páginas, protegido) y pruebas de integración | 3 | pendiente |
 
 ## Fase 1c: PDF a Markdown, modo Rápido
@@ -45,7 +45,7 @@ Se cierra cuando: `docker compose up` levanta los tres contenedores sanos, la we
 | N.º | Tarea | Horas | Estado |
 |---|---|---|---|
 | 15 | Prueba corta con clave real: comparar modelos sobre 5 PDF y elegir | 3 | pendiente |
-| 16 | Interfaz `ProveedorIA` con NVIDIA y Gemini, envío página a página, limpieza de la respuesta | 6 | pendiente |
+| 16 | Interfaz `ProveedorIA` con NVIDIA y Gemini, envío página a página, limpieza de la respuesta | 6 | aparcada |
 | 17 | Consentimiento, cupo diario, progreso por páginas y pruebas con proveedor simulado | 4 | pendiente |
 
 ## Fase 1e: endurecer y publicar
@@ -75,6 +75,8 @@ Antes de publicar: informe del guardián sin hallazgos graves; un `.exe` renombr
 Decisión pendiente de Unai:
 - Cambiar `httpx` por `httpx2` en las dependencias de desarrollo de la API. El cliente de pruebas de Starlette avisa de que `httpx` está obsoleto; `httpx2` es su sucesor oficial.
 - Declarar o no `pydantic` como dependencia directa en `apps/api/pyproject.toml`. El código la usa directamente, pero hoy solo llega a través de FastAPI.
+- Exigir o no una ABI mínima de Landlock en producción (4, para cerrar TCP, o 6, para cerrar también las señales). Hoy la API arranca con cualquier ABI y avisa al arrancar de lo que falta; el kernel recomendado es 6.12 o posterior (ABI 6).
+- Reconstruir y publicar las imágenes una vez por semana (`schedule:` en `ci.yml`), para que Ghostscript reciba los parches de seguridad de Debian aunque no haya cambios en el repo.
 
 Sin tarea asignada:
 - El 404 de un id desconocido es la página de error vacía de Next (`__next_error__`). Sin JavaScript sale en blanco y sin `<title>`.
@@ -82,34 +84,47 @@ Sin tarea asignada:
 - Una URL con `%` mal formado (`/herramientas/%ZZ`) da 500 en Next en vez de 400 o 404. Detrás de Caddy sale la página de error con el 500.
 - Si algún día hay acciones de servidor, la sustitución de los 5xx de la web en Caddy debe limitarse a respuestas `Content-Type: text/html`.
 - Opcional: borrar npm, npx y corepack de la imagen final de la web, que no los usa.
+- Los registros de acceso de uvicorn escriben la ruta completa, que lleva el id del trabajo (la llave de su resultado). En la imagen van desactivados con `--no-access-log`, pero ninguna prueba lo fija; el servidor de desarrollo los sigue escribiendo.
 
-Para cerrar la fase 0 (los contenedores no se han construido ni levantado: en el equipo de desarrollo no hay Docker):
-- Comprobar en una máquina con Docker, desde `infra/`: `docker compose up --build` levanta los tres contenedores sanos; la web carga en http://127.0.0.1:8080; `docker compose run --rm --no-deps proxy caddy validate --config /etc/caddy/Caddyfile` pasa; con `web` o `api` parados sale la página de error en español (con GET, HEAD y POST); una ruta de más de 512 caracteres da 414, y `/_next/image` da 404.
+Para cerrar la fase 0 (los contenedores aún no se han construido ni levantado: en el equipo de desarrollo no hay Docker):
+- Que los tres contenedores arranquen sanos; la web cargue en http://127.0.0.1:8080; el Caddyfile sea válido; con `web` o `api` parados salga la página de error en español (con GET, HEAD y POST); una ruta de más de 512 caracteres dé 414, y `/_next/image` dé 404. Ahora lo comprueba la CI en cada pull request (job Contenedores) con `.github/scripts/comprobar-contenedores.sh`. En una máquina con Docker se puede lanzar el mismo script tras `docker compose up --build --wait` desde `infra/`.
 
-Para la tarea 06 (CI):
-- `NEXT_TELEMETRY_DISABLED=1` en la CI (en la imagen ya está).
-- Construir las dos imágenes en la CI. Sirve también para comprobar los Dockerfiles, que nadie ha construido aún.
-- Fijar por digest las imágenes base (sobre todo `ghcr.io/astral-sh/uv` y `caddy`), junto con Dependabot para Docker.
-- Cuadrar la convención de etiquetas de GHCR con `NAVAJA_ETIQUETA`, que en producción es obligatoria (el ejemplo de `infra/.env.example` es `sha-0123456`).
+Para después de la tarea 06 (CI):
+- Todo lo de Docker y GHCR se comprobará por primera vez cuando corra la CI: la construcción de las imágenes, el script de los contenedores y la publicación en GHCR (el primer push a `main`).
+- Visibilidad de los paquetes de GHCR. Nacen privados. Recomendación: hacerlos públicos tras la primera publicación, para que el servidor descargue las imágenes sin guardar ningún secreto.
+- Reglas de la rama `main` en GitHub: exigir pull request y que pasen los checks Web, API y Contenedores; bloquear el push forzado; y activar «Require approval for all external contributors» para que la CI no corra sin permiso con pull requests de desconocidos.
+- Decidir si se añaden npm y uv a Dependabot. Hoy solo vigila las imágenes base, la imagen de Caddy y las acciones.
+- Solo se publica la imagen amd64. Si el servidor fuera ARM, habría que construir también esa arquitectura.
+- Confirmar la licencia de las imágenes: la etiqueta OCI dice `AGPL-3.0-only`. Si se prefiere `AGPL-3.0-or-later`, hay que cambiarla en los dos Dockerfile (las pruebas aceptan las dos).
 
 Para las tareas 07 y 09 (primeras herramientas):
 - `FlujoHerramienta` importa el registro en el navegador. Cada herramienta debe cargar sus dependencias pesadas con `await import(...)` dentro de `ejecutar`, para que no lleguen a todas las páginas.
 
-Para la tarea 09 (sistema de trabajos):
-- Los registros de acceso de uvicorn escriben la ruta y la consulta completas. En la imagen ya van desactivados (`--no-access-log`); el servidor de desarrollo los sigue escribiendo. Si se sustituyen por un registro propio, solo con lo permitido.
-- Leer la carpeta de los trabajos de `NAVAJA_CARPETA_TRABAJOS`. El nombre ya está fijado en `infra/compose.yaml` (un tmpfs `/trabajos` de 512 MB), pero el código aún no lo lee.
-- Starlette guarda en `/tmp` las subidas de más de 1 MB cuando se usa `UploadFile` o `request.form()`, y en el contenedor `/tmp` es un tmpfs de 16 MB. La subida debe escribirse directamente en la carpeta del trabajo (o con `TMPDIR` dentro de `/trabajos`).
-- Como defensa extra, `request_body { max_size ... }` en el `handle /api/*` de Caddy.
-- Validar las opciones desde un `dict` dentro de `ejecutar_herramienta`, sin registrar el `ValidationError`, que incluye los valores recibidos.
-- Guardar las entradas en la carpeta del trabajo con nombres generados por el servidor.
-- Poner `TMPDIR` en la carpeta del trabajo dentro del proceso aparte, para que ningún temporal acabe fuera de ella.
-- Cortar el tamaño durante la subida, no al terminarla, y poner un tope total por trabajo.
-- Borrar la carpeta del trabajo en cuanto falle, sin esperar a los 15 minutos.
-- Servir las descargas con `Content-Disposition: attachment` y `X-Content-Type-Options: nosniff`.
-- En la web, traducir el `donde` y los códigos de error que mande el servidor sin aceptar valores desconocidos.
-- No exponer ninguna herramienta real antes de que se cuenten las páginas (tarea 11). Hoy se validan el número de archivos, el tamaño y la cabecera `%PDF-`, pero no las páginas: llegan con pdf-lib en la web (tareas 07 y 08) y con pikepdf en el servidor (tarea 11).
+Para la tarea 11 (validación) y la fase 2 (herramientas de servidor):
+- **`comprimir` no debe desplegarse sin la tarea 11.** Ya está en el registro de la API y de la web, pero hoy se validan el número de archivos, el tamaño y la cabecera `%PDF-`, no las páginas (límite de 300) ni si el PDF está protegido. Las páginas llegan con pikepdf en la tarea 11.
+- `pdfwrite` reescribe el PDF entero: las firmas digitales dejan de valer y un PDF con contraseña de propietario (restricciones de impresión o copia) sale sin restricciones. La interfaz de `comprimir` debería avisarlo, o rechazar esos PDF, al validarlos en la tarea 11.
+- En la tarea 11, comparar también las páginas de la entrada y del resultado de `comprimir`: Ghostscript repara los PDF rotos como puede y, si se dejara páginas por el camino y el resultado pesara menos, hoy se devolvería así. Si no coinciden, devolver el original con el aviso `original-devuelto` o fallar.
+- El proceso de cada trabajo es `daemon=True`, y un proceso así no puede crear procesos de `multiprocessing`. OCRmyPDF los usa (fase 2): habrá que lanzarlo con `subprocess` o cambiar cómo se crea el proceso.
+- Las herramientas lanzan los programas con `subprocess`, con stdout y stderr a `DEVNULL` (como `comprimir`) y un entorno propio sin variables del servidor. Cada herramienta declara en `programas` los que lanza: sin ellos, sus pruebas se saltan fuera de la CI y fallan dentro.
+- El presupuesto de bytes de la carpeta de trabajos cuenta la subida y el resultado, pero no lo que escribe un trabajo mientras se procesa (los temporales de Ghostscript y, un momento, la entrada y el comprimido a la vez). Hoy queda el margen del tmpfs (512 MiB para un presupuesto de 448 MiB); si no basta, hay que contarlos.
+- Con los valores por defecto (capacidad 10, un trabajo simultáneo y 120 s por trabajo), un trabajo al final de la cola puede caducar (870 s) antes de ejecutarse. La web ya dice «En cola, esperando turno…» mientras espera, pero si caduca solo verá `trabajo-no-encontrado` («El resultado ya no está disponible»). Decidir si se ajustan los valores.
+- Los límites del proceso del trabajo (`RLIMIT_AS`, `RLIMIT_FSIZE`, `RLIMIT_CPU` y `oom_score_adj`) solo se aplican en Linux, y nunca se han probado dentro del contenedor. Si Ghostscript necesita más memoria virtual que los 768 MiB por defecto, se sube `NAVAJA_MEMORIA_TRABAJO_MB`.
+- Al cancelar en la web (salir de la página), se deja de preguntar por el estado, pero el trabajo sigue en el servidor hasta que termina y caduca: no hay ruta para borrarlo. Valorar un `DELETE /api/trabajos/{id}`.
+
+Aislamiento de los trabajos (hecho en la tarea 10; ver `docs/decisiones/0006-aislar-los-trabajos-con-landlock-y-seccomp.md` y `docs/arquitectura.md`, «El proceso de cada trabajo»):
+- Landlock, seccomp (sin `setsid`, `setpgid`, `inotify`, `fanotify`, `socket`, `socketpair` ni `io_uring_setup`) y `PR_SET_CHILD_SUBREAPER` en el proceso de cada trabajo, que además cierra los descriptores heredados (la tubería del resource tracker); el servidor mata a todos sus descendientes antes de matarlo a él. Solo en Linux.
+- Las pruebas de Landlock, de seccomp y de los nietos solo corren en Linux: se comprobarán por primera vez en la CI (job API, en el runner) y dentro del contenedor en el job Contenedores (la compresión de punta a punta del script).
+- Si el kernel no tiene Landlock, la API no arranca. Para arrancar igualmente hay que poner `NAVAJA_PERMITIR_SIN_LANDLOCK=1` en el servicio `api` (no está en ningún compose). Antes de desplegar (tarea 21), comprobar que el kernel del servidor y Docker lo permiten: si los registros de la API dicen «Landlock sin red», el kernel es anterior a la ABI 4 y los trabajos pueden abrir conexiones TCP.
+- Con ABI anterior a la 6 (kernel 6.12), un trabajo aún puede mandar señales a otros procesos del mismo usuario, también al servidor. Lo impide Landlock con ABI 6, que se aplica si el kernel la tiene; si no, la API lo avisa al arrancar («Landlock sin señales»). La API registra siempre la ABI al arrancar («Landlock: ABI N.»).
+- El filtro de seccomp solo conoce x86_64 y aarch64. En otra arquitectura no se pone (sigue el subreaper, que alcanza a los nietos mientras el proceso del trabajo vive) y la API lo avisa al arrancar.
+- Pendiente de comprobar en el contenedor: que con `--no-install-recommends` no falten las fuentes estándar (`fonts-urw-base35`) al comprimir un PDF con fuentes sin incrustar.
+- Opcional: usar `pidfd_open` y `pidfd_send_signal` en `matar_descendientes` para cerrar del todo la reutilización de un PID entre que se lee `/proc` y se manda la señal.
 
 Para la tarea 16 (proveedor de IA):
+- Está a medias en la rama `tarea/16-proveedor-ia` (commit `2496d30`, sin revisar ni documentar). Se retoma después de la tarea 15, cuando se haya elegido el modelo.
+- El guardián pidió, para cuando se retome:
+  - Que la clave del proveedor no llegue al proceso del trabajo: leerla de un archivo fuera de las rutas que Landlock deja leer al trabajo, o quitarla del entorno con `os.environ.pop` en el servidor antes del primer trabajo. El proceso del trabajo nace con una copia del entorno del servidor (`spawn`) y solo lo vacía después.
+  - Llamar a la IA desde el proceso principal de la API, nunca desde el del trabajo, que no tiene sockets (decisión 0006).
 - La red `interna` tiene `internal: true`: hoy ningún contenedor sale a internet. El modo Preciso necesitará una red de salida solo para `api`, sin quitar `internal` a la interna.
 
 Para la tarea 17 (consentimiento del modo Preciso):
@@ -118,16 +133,17 @@ Para la tarea 17 (consentimiento del modo Preciso):
 Para la tarea 18 (límites y cabeceras de seguridad):
 - La CSP debe incluir `connect-src 'self'` y `form-action 'self'`.
 - Next guarda en un `Map` sin límite (`SharedCacheControls`) una entrada por cada ruta distinta: unos 0,6 KB con rutas cortas, más con rutas largas (Caddy corta en 512 caracteres). Con muchísimas URL inventadas bajo `/herramientas/*`, la web puede agotar sus 512 MB y reiniciarse. Opciones: rechazar los ids que no están en el registro antes de que Next pinte (un `src/proxy.ts` que reescriba a una ruta fija, que además arregla el 404 en blanco apuntado arriba) y límites por IP también para la web.
+- En la API, un tope de subidas simultáneas por IP y un presupuesto de bytes por IP: hoy una sola IP puede ocupar toda la cola y todo el presupuesto de la carpeta de trabajos.
 - Caddy pasa `CF-Connecting-IP` y `X-Real-IP` tal como llegan. Hace falta una red propia para el conector del túnel y el proxy, `trusted_proxies` con el conector y `client_ip_headers CF-Connecting-IP`. En uvicorn, nunca `--forwarded-allow-ips '*'`.
 
 Para la tarea 19 (extremo a extremo y accesibilidad):
 - Revisar la interfaz a 360 px y con un lector de pantalla real.
 - Comprobar en una navegación real con `<Link>` que el flujo vuelve a cero al ocultarse con `<Activity>`.
-- «Procesando…» puede leerse dos veces: recibe el foco y también lo anuncia la región de estado.
 
 Para la tarea 21 (despliegue):
 - Comprobar que `docker info` no avisa de que falta el límite de swap y que `memory.swap.max` del contenedor de la API vale 0. Si el kernel no cuenta la swap, Docker ignora `memswap_limit` y el tmpfs de los trabajos podría acabar en la swap.
 - `docker.service` hereda `LimitCORE=infinity`; por eso compose pone `ulimits core: 0`. Comprobar que dentro de los contenedores `ulimit -c` da 0.
+- Comprobar a mano que Caddy no corta una descarga larga: un resultado descargado a través del proxy con `curl --limit-rate` durante más de 2 minutos debe llegar entero. Caddy ya no tiene `read_body` ni `write` (en Go cuentan desde el principio de la petición y cortaban la descarga, que además gasta la única descarga del resultado); lo fija `test_caddy_no_corta_las_descargas_largas`. La CI no lo hace porque alargaría el job de contenedores más de 2 minutos por una sola comprobación.
 
 Skills:
 - `playwright-best-practices` y `vitest` pasaron las auditorías pero no se leyeron enteras; no están instaladas. Se pueden revisar al llegar a las pruebas.

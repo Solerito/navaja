@@ -1,0 +1,40 @@
+# Dependabot: avisa con un pull request cuando sale una versión nueva de las
+# imágenes base (etiqueta y digest) y de las acciones de la CI (SHA).
+# Las dependencias de npm y de uv aún no están aquí.
+# `cooldown`: una versión nueva espera 7 días antes de proponerse, por si se
+# retira o resulta comprometida en ese tiempo.
+
+version: 2
+updates:
+  # Líneas FROM de los dos Dockerfile.
+  - package-ecosystem: docker
+    directories:
+      - /apps/web
+      - /apps/api
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    # Saltos de versión que se deciden a mano: Node cambia de serie LTS en una
+    # versión mayor, y en Python una menor ya es otra versión del lenguaje.
+    ignore:
+      - dependency-name: node
+        update-types: [version-update:semver-major]
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]
+
+  # La imagen de Caddy en compose.
+  - package-ecosystem: docker-compose
+    directory: /infra
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
+  # Las acciones de `.github/workflows`.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

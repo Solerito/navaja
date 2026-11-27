@@ -1,11 +1,18 @@
-# syntax=docker/dockerfile:1
-
 # Imagen de la API: FastAPI con uvicorn.
 # Se construye con la carpeta `apps/api` como contexto.
+# Sin directiva `# syntax=`: el frontend que trae BuildKit ya admite
+# `RUN --mount`, y así no se descarga otra imagen sin fijar al construir.
 
-FROM python:3.13.18-slim-trixie AS construccion
-# La misma serie de uv que en local (0.12.x), con versión exacta.
-COPY --from=ghcr.io/astral-sh/uv:0.12.15 /uv /bin/uv
+# Imágenes con etiqueta y digest: el digest fija la imagen exacta aunque la
+# etiqueta se vuelva a publicar, y Dependabot actualiza los dos.
+
+# uv en una etapa propia y no en `COPY --from=imagen`: así es una línea FROM
+# más, que Dependabot y las pruebas ven. Misma versión exacta que en la CI
+# (`.github/workflows/ci.yml`); una prueba lo comprueba.
+FROM ghcr.io/astral-sh/uv:0.12.15@sha256:62f8c047d0a0e9ece6b53fc63df902585a67a47a7f318ddec4a37db586edc8e3 AS uv
+
+FROM python:3.13.18-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90 AS construccion
+COPY --from=uv /uv /bin/uv
 # Bytecode compilado al construir (en ejecución el disco es de solo lectura),
 # copias en vez de enlaces (la caché es un montaje que no llega a la imagen) y
 # el Python de la imagen, sin descargar otro.
@@ -26,7 +33,17 @@ COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-editable
 
-FROM python:3.13.18-slim-trixie AS ejecucion
+FROM python:3.13.18-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90 AS ejecucion
+# De dónde sale la imagen y su licencia: GHCR la enlaza con el repositorio.
+LABEL org.opencontainers.image.source="https://github.com/Solerito/navaja" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
+# Ghostscript para la herramienta `comprimir`, solo en la imagen final. Sin los paquetes
+# recomendados (documentación, utilidades de X...) y sin las listas de apt, que en ejecución
+# no hacen falta. La versión es la de Debian trixie del momento de construir, con sus
+# parches de seguridad: fijarla rompería la construcción en cuanto Debian publique otra.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ghostscript \
+    && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system --gid 1001 navaja \
     && useradd --system --uid 1001 --gid navaja --no-create-home \
        --shell /usr/sbin/nologin navaja

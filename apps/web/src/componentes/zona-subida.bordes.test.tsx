@@ -8,10 +8,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
-import type {
-  HerramientaNavegador,
-  HerramientaServidor,
-} from "@/herramientas/contrato";
+import type { HerramientaNavegador } from "@/herramientas/contrato";
 import { ejemploNavegador } from "@/herramientas/ejemplo-navegador";
 import { crearPdfDePrueba } from "@/herramientas/pruebas/pdf-de-prueba";
 import { formatearTamano } from "@/lib/formato";
@@ -321,23 +318,6 @@ describe("zona de subida: acciones sin archivos", () => {
     expect(screen.getByText("elegido.pdf")).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toBe("");
     expect(botonProcesar().disabled).toBe(false);
-  });
-
-  it("en una herramienta deshabilitada, soltar archivos no los añade", async () => {
-    const deServidor: HerramientaServidor = {
-      ficha: { ...ejemploNavegador.ficha, donde: "servidor" },
-      opcionesPorDefecto: {},
-    };
-    render(<Flujo herramienta={deServidor} />);
-
-    fireEvent.dragOver(zonaDeSoltar(), { dataTransfer: { dropEffect: "" } });
-    expect(zonaDeSoltar().hasAttribute("data-encima")).toBe(false);
-    fireEvent.drop(zonaDeSoltar(), {
-      dataTransfer: { files: [crearPdfDePrueba({ nombre: "nada.pdf" })] },
-    });
-
-    await new Promise((resolver) => setTimeout(resolver, 20));
-    expect(screen.queryByText("nada.pdf")).toBeNull();
   });
 
   it("marca la zona mientras se arrastra encima y la desmarca al soltar o salir", () => {
