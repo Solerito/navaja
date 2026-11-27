@@ -672,7 +672,8 @@ def test_al_apagar_con_trabajos_en_marcha_no_quedan_procesos_ni_carpetas(
     reason="En Windows no hay grupos de procesos: solo se mata el proceso del trabajo.",
 )
 def test_al_pasarse_del_tiempo_tampoco_quedan_vivos_los_nietos(tmp_path: Path) -> None:
-    marca = tmp_path / "nieto-sigue-vivo"
+    # Dentro de la carpeta del trabajo: Landlock no le deja escribir en otro sitio.
+    marca = tmp_path / "trabajo" / "nieto-sigue-vivo"
     nieto = f"import time, pathlib; time.sleep(4); pathlib.Path({str(marca)!r}).write_text('x')"
     codigo = (
         "import subprocess, sys, time\n"

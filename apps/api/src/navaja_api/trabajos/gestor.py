@@ -11,6 +11,7 @@ suma el resultado al terminar y lo devuelve todo al borrarse.
 import asyncio
 import contextlib
 import os
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -18,6 +19,14 @@ from typing import Any
 
 from navaja_api.config import Config
 from navaja_api.herramientas.contrato import Herramienta
+from navaja_api.seguridad.aislamiento import (
+    ABI_ALCANCE,
+    ABI_RED,
+    AislamientoNoDisponible,
+    carpeta_al_alcance_de_los_trabajos,
+    hay_filtro_seccomp,
+    version_landlock,
+)
 from navaja_api.trabajos.bitacora import registrar_trabajo, registro
 from navaja_api.trabajos.cola import Cola, ColaEnMemoria, ColaLlena
 from navaja_api.trabajos.estados import Trabajo
@@ -52,6 +61,7 @@ class GestorTrabajos:
             capacidad=config.capacidad_cola,
             tiempo_maximo_s=config.tiempo_maximo_s,
             memoria_bytes=config.memoria_trabajo_bytes,
+            exigir_landlock=not config.permitir_sin_landlock,
             al_terminar=self._al_terminar,
             reloj=reloj,
         )
@@ -76,7 +86,48 @@ class GestorTrabajos:
         comprobar_carpeta_trabajos(self.base)
         vaciar_carpeta_trabajos(self.base)
 
+    def comprobar_aislamiento(self) -> None:
+        """En Linux, comprueba al arrancar lo que el aislamiento de los trabajos necesita.
+
+        - Sin Landlock en el kernel lanza `AislamientoNoDisponible` y la API no arranca, salvo
+          con `permitir_sin_landlock`: entonces lo avisa y sigue.
+        - Si la carpeta de trabajos cae dentro de una ruta que los trabajos pueden leer, no
+          arranca: cada trabajo podría leer las carpetas de los demás.
+        - Registra la versión (ABI) de Landlock y avisa de lo que falta: sin red con ABI < 4 y
+          sin señales con ABI < 6; también si no hay filtro de seccomp para esta arquitectura.
+
+        Mensajes fijos: ni rutas ni nada que venga de fuera.
+        """
+        if sys.platform != "linux":
+            return
+        if carpeta_al_alcance_de_los_trabajos(self.base):
+            raise AislamientoNoDisponible(
+                "La carpeta de trabajos está dentro de una ruta que los trabajos pueden leer."
+            )
+        abi = version_landlock()
+        registro.info("Landlock: ABI %d.", abi)
+        if abi == 0:
+            if not self.config.permitir_sin_landlock:
+                raise AislamientoNoDisponible(
+                    "El kernel no tiene Landlock y los trabajos no se aislarían entre sí. "
+                    "Para arrancar igualmente: NAVAJA_PERMITIR_SIN_LANDLOCK=1."
+                )
+            registro.warning("Sin Landlock: los trabajos no están aislados entre sí.")
+        else:
+            if abi < ABI_RED:
+                registro.warning("Landlock sin red: los trabajos pueden abrir conexiones TCP.")
+            if abi < ABI_ALCANCE:
+                registro.warning(
+                    "Landlock sin señales: los trabajos pueden mandar señales al servidor."
+                )
+        if not hay_filtro_seccomp():
+            registro.warning(
+                "Sin filtro de seccomp en esta arquitectura: los trabajos pueden abrir sockets, "
+                "vigilar la carpeta de trabajos y salir de su grupo de procesos."
+            )
+
     async def iniciar(self) -> None:
+        self.comprobar_aislamiento()
         self.preparar_carpeta()
         await self._cola.iniciar()
         self._limpieza = asyncio.create_task(self._limpiar_periodicamente())

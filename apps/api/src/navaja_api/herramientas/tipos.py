@@ -16,8 +16,14 @@ CodigoError = Literal[
     "no-es-pdf",
     "demasiado-grande",
     "opciones-no-validas",
+    "tiempo-agotado",
     "desconocido",
 ]
+
+# Avisos que acompañan a un resultado correcto, para que la web los explique (mismos literales
+# en `apps/web/src/herramientas/tipos.ts`). «original-devuelto»: el resultado no mejoraba el
+# archivo (por ejemplo, comprimido pesaba lo mismo o más) y se devuelve el original sin cambios.
+Aviso = Literal["original-devuelto"]
 
 # Mensajes técnicos fijos, sin nombres de archivo. Los textos para el usuario viven en la web.
 MENSAJES: dict[CodigoError, str] = {
@@ -26,6 +32,7 @@ MENSAJES: dict[CodigoError, str] = {
     "no-es-pdf": "Un archivo no empieza por la cabecera de PDF.",
     "demasiado-grande": "Un archivo supera el tamaño máximo.",
     "opciones-no-validas": "Las opciones no son válidas para la herramienta.",
+    "tiempo-agotado": "La herramienta ha pasado de su tiempo máximo.",
     "desconocido": "La herramienta ha fallado.",
 }
 

@@ -20,6 +20,8 @@ from typing import Final, Protocol, cast
 
 from navaja_api.config import MEMORIA_TRABAJO_MB_POR_DEFECTO, MIB
 from navaja_api.herramientas.contrato import ErrorHerramienta, Resultado, comprobar_resultado
+from navaja_api.herramientas.tipos import Aviso
+from navaja_api.seguridad.aislamiento import matar_descendientes
 from navaja_api.trabajos.estados import CODIGOS_HERRAMIENTA, CodigoErrorApi, Trabajo
 from navaja_api.trabajos.proceso import LimitesProceso, proceso_hijo
 
@@ -57,13 +59,17 @@ class Cola(Protocol):
 
 
 def matar(proceso: BaseProcess) -> None:
-    """Mata el proceso y, en POSIX, todo su grupo (los programas que haya lanzado).
+    """Mata el proceso, a todos sus descendientes y, en POSIX, todo su grupo.
 
-    El hijo crea su grupo con `os.setsid()` al arrancar, así que el grupo se llama como su pid.
-    Si aún no lo ha creado, `killpg` no encuentra nada y basta con matar al hijo.
+    - En Linux, primero los descendientes, buscándolos en /proc: el proceso es su subreaper y
+      los huérfanos (también los que hayan hecho `setsid()`) cuelgan de él mientras vive. Por
+      eso se llama antes de esperar al proceso con `join`, nunca después.
+    - El hijo crea su grupo con `os.setsid()` al arrancar, así que el grupo se llama como su
+      pid. Si aún no lo ha creado, `killpg` no encuentra nada y basta con matar al hijo.
     """
     if proceso.pid is None:
         return
+    matar_descendientes(proceso.pid)
     if hasattr(os, "killpg"):
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(proceso.pid, signal.SIGKILL)
@@ -111,15 +117,20 @@ def interpretar_respuesta(
         if isinstance(codigo, str) and codigo in CODIGOS_HERRAMIENTA:
             return cast(CodigoErrorApi, codigo)
         return "desconocido"
-    ruta, tipo_mime, nombre = (
+    ruta, tipo_mime, nombre, aviso = (
         mensaje.get("ruta"),
         mensaje.get("tipo_mime"),
         mensaje.get("nombre_sugerido"),
+        mensaje.get("aviso"),
     )
     if not (isinstance(ruta, str) and isinstance(tipo_mime, str) and isinstance(nombre, str)):
         return "desconocido"
+    # El aviso lo comprueba `comprobar_resultado`, como el resto del resultado.
     try:
-        return comprobar_resultado(Resultado(Path(ruta), tipo_mime, nombre), carpeta.resolve())
+        return comprobar_resultado(
+            Resultado(Path(ruta), tipo_mime, nombre, cast(Aviso | None, aviso)),
+            carpeta.resolve(),
+        )
     except (ErrorHerramienta, OSError, ValueError):
         return "desconocido"
 
@@ -135,9 +146,12 @@ class ColaEnMemoria:
         tiempo_maximo_s: float,
         al_terminar: AlTerminar,
         memoria_bytes: int = MEMORIA_TRABAJO_MB_POR_DEFECTO * MIB,
+        exigir_landlock: bool = True,
         reloj: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._limites = LimitesProceso.para(memoria_bytes, tiempo_maximo_s)
+        self._limites = LimitesProceso.para(
+            memoria_bytes, tiempo_maximo_s, exigir_landlock=exigir_landlock
+        )
         self._simultaneos = simultaneos
         self._capacidad = capacidad
         self._tiempo_maximo_s = tiempo_maximo_s
@@ -246,14 +260,13 @@ class ColaEnMemoria:
             datos = await asyncio.to_thread(
                 _esperar_respuesta, receptor, proceso.sentinel, self._tiempo_maximo_s
             )
-            if datos is not _TIEMPO_AGOTADO:
-                # Ha respondido o ha muerto: se le deja terminar solo.
-                await asyncio.to_thread(proceso.join, 5)
         finally:
-            # Al pasarse del tiempo, al cancelar o al apagar el servidor. También si ha acabado
-            # bien: así no queda ningún programa que lanzara y siguiera vivo.
-            matar(proceso)
             try:
+                # Siempre, y antes de `join`: al responder, el proceso espera a que lo maten
+                # para que sus descendientes sigan colgando de él. También al pasarse del
+                # tiempo, al cancelar o al apagar el servidor. Así no queda vivo ningún
+                # programa que lanzara.
+                matar(proceso)
                 # En un hilo, como las otras esperas: `join` bloquearía el bucle de eventos.
                 await asyncio.to_thread(proceso.join, 5)
             finally:

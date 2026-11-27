@@ -428,15 +428,18 @@ def test_el_proceso_recibe_un_entorno_minimo(
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Los límites del proceso solo van en Linux")
 def test_en_linux_el_proceso_tiene_limites(entorno: _Entorno) -> None:
+    # Landlock no deja al trabajo leer /proc: `oom_score_adj` se lee desde aquí, mientras vive.
     codigo = (
-        "import json, resource\n"
+        "import json, os, resource, time\n"
         "limites = {n: resource.getrlimit(getattr(resource, n))"
         " for n in ('RLIMIT_AS', 'RLIMIT_FSIZE', 'RLIMIT_CPU')}\n"
-        "limites['oom'] = open('/proc/self/oom_score_adj').read().strip()\n"
-        "open('limites.json', 'w').write(json.dumps(limites))\n"
+        "limites['pid'] = os.getpid()\n"
+        "open('limites.tmp', 'w').write(json.dumps(limites))\n"
+        "os.replace('limites.tmp', 'limites.json')\n"
+        "time.sleep(30)\n"
     )
 
-    async def escenario() -> Trabajo:
+    async def escenario() -> tuple[dict[str, object], str]:
         cola = ColaEnMemoria(
             simultaneos=1,
             capacidad=1,
@@ -448,42 +451,50 @@ def test_en_linux_el_proceso_tiene_limites(entorno: _Entorno) -> None:
         try:
             trabajo = entorno.trabajo(partial(exec, codigo))
             cola.encolar(trabajo)
-            await _esperar(lambda: trabajo.estado == "error")
+            archivo = trabajo.carpeta / "limites.json"
+            await _esperar(archivo.exists)
+            limites = json.loads(archivo.read_text())
+            oom = Path(f"/proc/{limites['pid']}/oom_score_adj").read_text().strip()
+            cola.cancelar(trabajo)
         finally:
             await cola.detener()
-        return trabajo
+        return limites, oom
 
-    trabajo = asyncio.run(escenario())
-    limites = json.loads((trabajo.carpeta / "limites.json").read_text())
+    limites, oom = asyncio.run(escenario())
     assert limites["RLIMIT_AS"] == [512 * 1024 * 1024] * 2
     assert limites["RLIMIT_FSIZE"] == [100 * 1024 * 1024] * 2
     assert limites["RLIMIT_CPU"] == [15, 20]
-    assert limites["oom"] == "1000"
+    assert oom == "1000"
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="PR_SET_DUMPABLE solo existe en Linux")
 def test_en_linux_el_proceso_no_es_volcable_y_conserva_su_oom(entorno: _Entorno) -> None:
     # PR_GET_DUMPABLE es 3. `oom_score_adj` se escribe antes: si no, la escritura fallaría.
+    # Landlock no deja al trabajo leer /proc: `oom_score_adj` se lee desde aquí, mientras vive.
     codigo = (
-        "import ctypes\n"
+        "import ctypes, os, time\n"
         "volcable = ctypes.CDLL(None).prctl(3, 0, 0, 0, 0)\n"
-        "oom = open('/proc/self/oom_score_adj').read().strip()\n"
-        "open('volcable.txt', 'w').write(f'{volcable} {oom}')\n"
+        "open('volcable.tmp', 'w').write(f'{volcable} {os.getpid()}')\n"
+        "os.replace('volcable.tmp', 'volcable.txt')\n"
+        "time.sleep(30)\n"
     )
 
-    async def escenario() -> Trabajo:
+    async def escenario() -> tuple[str, str]:
         cola = entorno.cola(tiempo=10)
         await cola.iniciar()
         try:
             trabajo = entorno.trabajo(partial(exec, codigo))
             cola.encolar(trabajo)
-            await _esperar(lambda: trabajo.estado == "error")
+            archivo = trabajo.carpeta / "volcable.txt"
+            await _esperar(archivo.exists)
+            volcable, pid = archivo.read_text().split()
+            oom = Path(f"/proc/{pid}/oom_score_adj").read_text().strip()
+            cola.cancelar(trabajo)
         finally:
             await cola.detener()
-        return trabajo
+        return volcable, oom
 
-    trabajo = asyncio.run(escenario())
-    assert (trabajo.carpeta / "volcable.txt").read_text().split() == ["0", "1000"]
+    assert asyncio.run(escenario()) == ("0", "1000")
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Los límites del proceso solo van en Linux")

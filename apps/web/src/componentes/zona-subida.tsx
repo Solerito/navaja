@@ -8,7 +8,6 @@ interface PropiedadesZonaSubida {
   varios: boolean;
   /** Límites de la herramienta, ya redactados: se leen junto al campo. */
   descripcion: string;
-  deshabilitada?: boolean;
   onArchivos: (archivos: File[]) => void;
   ref?: Ref<HTMLInputElement>;
 }
@@ -22,7 +21,6 @@ interface PropiedadesZonaSubida {
 export function ZonaSubida({
   varios,
   descripcion,
-  deshabilitada = false,
   onArchivos,
   ref,
 }: PropiedadesZonaSubida) {
@@ -33,12 +31,8 @@ export function ZonaSubida({
   function alArrastrarEncima(evento: DragEvent<HTMLDivElement>) {
     // Sin esto el navegador abriría el PDF en lugar de soltarlo aquí.
     evento.preventDefault();
-    if (!deshabilitada) {
-      evento.dataTransfer.dropEffect = "copy";
-      setEncima(true);
-    } else {
-      evento.dataTransfer.dropEffect = "none";
-    }
+    evento.dataTransfer.dropEffect = "copy";
+    setEncima(true);
   }
 
   function alSalir(evento: DragEvent<HTMLDivElement>) {
@@ -52,7 +46,7 @@ export function ZonaSubida({
     evento.preventDefault();
     setEncima(false);
     const archivos = Array.from(evento.dataTransfer.files);
-    if (!deshabilitada && archivos.length > 0) {
+    if (archivos.length > 0) {
       onArchivos(archivos);
     }
   }
@@ -63,7 +57,7 @@ export function ZonaSubida({
       <div
         className={`rounded-xl border-2 border-dashed motion-safe:transition-colors ${
           encima ? "border-filo bg-superficie" : "border-linea bg-superficie/60"
-        } ${deshabilitada ? "opacity-60" : ""}`}
+        }`}
         data-encima={encima || undefined}
         onDragEnter={alArrastrarEncima}
         onDragLeave={alSalir}
@@ -74,7 +68,6 @@ export function ZonaSubida({
           accept="application/pdf,.pdf"
           aria-describedby={idDescripcion}
           className="peer sr-only"
-          disabled={deshabilitada}
           id={id}
           multiple={varios}
           onChange={(evento) => {
@@ -89,9 +82,7 @@ export function ZonaSubida({
           type="file"
         />
         <label
-          className={`flex min-h-44 flex-col items-center justify-center gap-2 rounded-[10px] px-4 py-8 text-center peer-focus-visible:outline-3 peer-focus-visible:outline-filo peer-focus-visible:outline-offset-2 ${
-            deshabilitada ? "cursor-not-allowed" : "cursor-pointer"
-          }`}
+          className="flex min-h-44 cursor-pointer flex-col items-center justify-center gap-2 rounded-[10px] px-4 py-8 text-center peer-focus-visible:outline-3 peer-focus-visible:outline-filo peer-focus-visible:outline-offset-2"
           htmlFor={id}
         >
           <svg

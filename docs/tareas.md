@@ -2,7 +2,7 @@
 
 Una rama y un pull request por tarea (`tarea/NN-nombre`). Las horas son una estimación de trabajo equivalente de una persona. El diseño está en `docs/arquitectura.md`.
 
-Estados: pendiente, en curso, en revisión (pull request abierto), fusionada.
+Estados: pendiente, en curso, en revisión (pull request abierto), fusionada, aparcada (a medias en su rama, sin pull request).
 
 ## Fase 0: cimientos
 
@@ -29,7 +29,7 @@ Se cierra cuando: `docker compose up` levanta los tres contenedores sanos, la we
 | N.º | Tarea | Horas | Estado |
 |---|---|---|---|
 | 09 | Sistema de trabajos: cola, estados, temporales en memoria, borrado automático, rutas de la API | 6 | en revisión |
-| 10 | Compresión con Ghostscript en tres niveles; si el resultado pesa más, se devuelve el original y se avisa | 4 | pendiente |
+| 10 | Compresión con Ghostscript en tres niveles; si el resultado pesa más, se devuelve el original y se avisa | 4 | en revisión |
 | 11 | Validación de entrada (PDF de verdad, páginas, protegido) y pruebas de integración | 3 | pendiente |
 
 ## Fase 1c: PDF a Markdown, modo Rápido
@@ -45,7 +45,7 @@ Se cierra cuando: `docker compose up` levanta los tres contenedores sanos, la we
 | N.º | Tarea | Horas | Estado |
 |---|---|---|---|
 | 15 | Prueba corta con clave real: comparar modelos sobre 5 PDF y elegir | 3 | pendiente |
-| 16 | Interfaz `ProveedorIA` con NVIDIA y Gemini, envío página a página, limpieza de la respuesta | 6 | pendiente |
+| 16 | Interfaz `ProveedorIA` con NVIDIA y Gemini, envío página a página, limpieza de la respuesta | 6 | aparcada |
 | 17 | Consentimiento, cupo diario, progreso por páginas y pruebas con proveedor simulado | 4 | pendiente |
 
 ## Fase 1e: endurecer y publicar
@@ -75,6 +75,8 @@ Antes de publicar: informe del guardián sin hallazgos graves; un `.exe` renombr
 Decisión pendiente de Unai:
 - Cambiar `httpx` por `httpx2` en las dependencias de desarrollo de la API. El cliente de pruebas de Starlette avisa de que `httpx` está obsoleto; `httpx2` es su sucesor oficial.
 - Declarar o no `pydantic` como dependencia directa en `apps/api/pyproject.toml`. El código la usa directamente, pero hoy solo llega a través de FastAPI.
+- Exigir o no una ABI mínima de Landlock en producción (4, para cerrar TCP, o 6, para cerrar también las señales). Hoy la API arranca con cualquier ABI y avisa al arrancar de lo que falta; el kernel recomendado es 6.12 o posterior (ABI 6).
+- Reconstruir y publicar las imágenes una vez por semana (`schedule:` en `ci.yml`), para que Ghostscript reciba los parches de seguridad de Debian aunque no haya cambios en el repo.
 
 Sin tarea asignada:
 - El 404 de un id desconocido es la página de error vacía de Next (`__next_error__`). Sin JavaScript sale en blanco y sin `<title>`.
@@ -98,20 +100,31 @@ Para después de la tarea 06 (CI):
 Para las tareas 07 y 09 (primeras herramientas):
 - `FlujoHerramienta` importa el registro en el navegador. Cada herramienta debe cargar sus dependencias pesadas con `await import(...)` dentro de `ejecutar`, para que no lleguen a todas las páginas.
 
-Para las tareas 10 y 11 (comprimir y validación) y la fase 2 (herramientas de servidor):
-- No exponer ninguna herramienta real antes de que se cuenten las páginas (tarea 11). Hoy se validan el número de archivos, el tamaño y la cabecera `%PDF-`, pero no las páginas: llegan con pdf-lib en la web (tareas 07 y 08) y con pikepdf en el servidor (tarea 11).
-- `FlujoHerramienta` aún no usa `apps/web/src/lib/cliente-api.ts`: falta crear el trabajo, consultar el estado hasta `terminado` o `error` y descargar. Hoy las herramientas de servidor salen como «todavía no disponible».
+Para la tarea 11 (validación) y la fase 2 (herramientas de servidor):
+- **`comprimir` no debe desplegarse sin la tarea 11.** Ya está en el registro de la API y de la web, pero hoy se validan el número de archivos, el tamaño y la cabecera `%PDF-`, no las páginas (límite de 300) ni si el PDF está protegido. Las páginas llegan con pikepdf en la tarea 11.
+- `pdfwrite` reescribe el PDF entero: las firmas digitales dejan de valer y un PDF con contraseña de propietario (restricciones de impresión o copia) sale sin restricciones. La interfaz de `comprimir` debería avisarlo, o rechazar esos PDF, al validarlos en la tarea 11.
+- En la tarea 11, comparar también las páginas de la entrada y del resultado de `comprimir`: Ghostscript repara los PDF rotos como puede y, si se dejara páginas por el camino y el resultado pesara menos, hoy se devolvería así. Si no coinciden, devolver el original con el aviso `original-devuelto` o fallar.
 - El proceso de cada trabajo es `daemon=True`, y un proceso así no puede crear procesos de `multiprocessing`. OCRmyPDF los usa (fase 2): habrá que lanzarlo con `subprocess` o cambiar cómo se crea el proceso.
-- Las herramientas lanzan los programas con `subprocess`, con stdout y stderr capturados o a `DEVNULL`. La salida del proceso ya va a `/dev/null`, pero no hay que depender de eso.
-- Ghostscript, siempre con `-dSAFER`.
-- **Requisito previo de la tarea 10, antes de exponer Ghostscript o pikepdf: aislar los trabajos entre sí.** Hoy el proceso de un trabajo corre con el mismo usuario que el servidor y que los demás trabajos. Un PDF que explotara un fallo del motor podría leer las carpetas de otros trabajos en `/trabajos` y copiarlas a su resultado, conectarse a la API en 127.0.0.1:8000 o matar al servidor. Ya está hecho: entorno mínimo, límites de recursos y `PR_SET_DUMPABLE` a 0 en el proceso del trabajo (sin `ptrace` ni `/proc/<pid>/mem` desde otro trabajo; se pierde en los programas que lance, porque `execve` lo restablece). Falta:
-  - Landlock en el proceso del trabajo: escritura y lectura solo en su carpeta, lectura de las rutas del sistema que necesite (Python, bibliotecas, Ghostscript) y, con ABI 4 o superior, sin `connect` TCP. Se hereda en los programas que lance.
-  - Que un nieto que haga `setsid()` no escape de `killpg`: `PR_SET_CHILD_SUBREAPER` en el proceso del trabajo (para recoger y matar a sus descendientes) o seccomp que prohíba `setsid` y `setpgid`. Valorar también seccomp para el resto de llamadas peligrosas.
-- El presupuesto de bytes de la carpeta de trabajos cuenta la subida y el resultado, pero no lo que escribe un trabajo mientras se procesa. Ghostscript (tarea 10) escribe temporales en la carpeta del trabajo: hay que dejar margen en el tmpfs (hoy 512 MiB para un presupuesto de 448 MiB) o contarlos, para que un trabajo no llene `/trabajos` a los demás.
-- Con los valores por defecto (capacidad 10, un trabajo simultáneo y 120 s por trabajo), un trabajo al final de la cola puede caducar (870 s) antes de ejecutarse, y la web solo verá `trabajo-no-encontrado`. Cuando `FlujoHerramienta` use el cliente, decidir si se avisa de otra forma o se ajustan los valores.
-- Los límites del proceso del trabajo (`RLIMIT_AS`, `RLIMIT_FSIZE`, `RLIMIT_CPU` y `oom_score_adj`) solo se aplican en Linux, y nunca se han probado dentro del contenedor. Si PyMuPDF o Ghostscript necesitan más memoria virtual que los 768 MiB por defecto, se sube `NAVAJA_MEMORIA_TRABAJO_MB`.
+- Las herramientas lanzan los programas con `subprocess`, con stdout y stderr a `DEVNULL` (como `comprimir`) y un entorno propio sin variables del servidor. Cada herramienta declara en `programas` los que lanza: sin ellos, sus pruebas se saltan fuera de la CI y fallan dentro.
+- El presupuesto de bytes de la carpeta de trabajos cuenta la subida y el resultado, pero no lo que escribe un trabajo mientras se procesa (los temporales de Ghostscript y, un momento, la entrada y el comprimido a la vez). Hoy queda el margen del tmpfs (512 MiB para un presupuesto de 448 MiB); si no basta, hay que contarlos.
+- Con los valores por defecto (capacidad 10, un trabajo simultáneo y 120 s por trabajo), un trabajo al final de la cola puede caducar (870 s) antes de ejecutarse. La web ya dice «En cola, esperando turno…» mientras espera, pero si caduca solo verá `trabajo-no-encontrado` («El resultado ya no está disponible»). Decidir si se ajustan los valores.
+- Los límites del proceso del trabajo (`RLIMIT_AS`, `RLIMIT_FSIZE`, `RLIMIT_CPU` y `oom_score_adj`) solo se aplican en Linux, y nunca se han probado dentro del contenedor. Si Ghostscript necesita más memoria virtual que los 768 MiB por defecto, se sube `NAVAJA_MEMORIA_TRABAJO_MB`.
+- Al cancelar en la web (salir de la página), se deja de preguntar por el estado, pero el trabajo sigue en el servidor hasta que termina y caduca: no hay ruta para borrarlo. Valorar un `DELETE /api/trabajos/{id}`.
+
+Aislamiento de los trabajos (hecho en la tarea 10; ver `docs/decisiones/0006-aislar-los-trabajos-con-landlock-y-seccomp.md` y `docs/arquitectura.md`, «El proceso de cada trabajo»):
+- Landlock, seccomp (sin `setsid`, `setpgid`, `inotify`, `fanotify`, `socket`, `socketpair` ni `io_uring_setup`) y `PR_SET_CHILD_SUBREAPER` en el proceso de cada trabajo, que además cierra los descriptores heredados (la tubería del resource tracker); el servidor mata a todos sus descendientes antes de matarlo a él. Solo en Linux.
+- Las pruebas de Landlock, de seccomp y de los nietos solo corren en Linux: se comprobarán por primera vez en la CI (job API, en el runner) y dentro del contenedor en el job Contenedores (la compresión de punta a punta del script).
+- Si el kernel no tiene Landlock, la API no arranca. Para arrancar igualmente hay que poner `NAVAJA_PERMITIR_SIN_LANDLOCK=1` en el servicio `api` (no está en ningún compose). Antes de desplegar (tarea 21), comprobar que el kernel del servidor y Docker lo permiten: si los registros de la API dicen «Landlock sin red», el kernel es anterior a la ABI 4 y los trabajos pueden abrir conexiones TCP.
+- Con ABI anterior a la 6 (kernel 6.12), un trabajo aún puede mandar señales a otros procesos del mismo usuario, también al servidor. Lo impide Landlock con ABI 6, que se aplica si el kernel la tiene; si no, la API lo avisa al arrancar («Landlock sin señales»). La API registra siempre la ABI al arrancar («Landlock: ABI N.»).
+- El filtro de seccomp solo conoce x86_64 y aarch64. En otra arquitectura no se pone (sigue el subreaper, que alcanza a los nietos mientras el proceso del trabajo vive) y la API lo avisa al arrancar.
+- Pendiente de comprobar en el contenedor: que con `--no-install-recommends` no falten las fuentes estándar (`fonts-urw-base35`) al comprimir un PDF con fuentes sin incrustar.
+- Opcional: usar `pidfd_open` y `pidfd_send_signal` en `matar_descendientes` para cerrar del todo la reutilización de un PID entre que se lee `/proc` y se manda la señal.
 
 Para la tarea 16 (proveedor de IA):
+- Está a medias en la rama `tarea/16-proveedor-ia` (commit `2496d30`, sin revisar ni documentar). Se retoma después de la tarea 15, cuando se haya elegido el modelo.
+- El guardián pidió, para cuando se retome:
+  - Que la clave del proveedor no llegue al proceso del trabajo: leerla de un archivo fuera de las rutas que Landlock deja leer al trabajo, o quitarla del entorno con `os.environ.pop` en el servidor antes del primer trabajo. El proceso del trabajo nace con una copia del entorno del servidor (`spawn`) y solo lo vacía después.
+  - Llamar a la IA desde el proceso principal de la API, nunca desde el del trabajo, que no tiene sockets (decisión 0006).
 - La red `interna` tiene `internal: true`: hoy ningún contenedor sale a internet. El modo Preciso necesitará una red de salida solo para `api`, sin quitar `internal` a la interna.
 
 Para la tarea 17 (consentimiento del modo Preciso):
@@ -126,7 +139,6 @@ Para la tarea 18 (límites y cabeceras de seguridad):
 Para la tarea 19 (extremo a extremo y accesibilidad):
 - Revisar la interfaz a 360 px y con un lector de pantalla real.
 - Comprobar en una navegación real con `<Link>` que el flujo vuelve a cero al ocultarse con `<Activity>`.
-- «Procesando…» puede leerse dos veces: recibe el foco y también lo anuncia la región de estado.
 
 Para la tarea 21 (despliegue):
 - Comprobar que `docker info` no avisa de que falta el límite de swap y que `memory.swap.max` del contenedor de la API vale 0. Si el kernel no cuenta la swap, Docker ignora `memswap_limit` y el tmpfs de los trabajos podría acabar en la swap.

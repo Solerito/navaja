@@ -1,4 +1,9 @@
-import type { CodigoError, Donde } from "@/herramientas/tipos";
+import type {
+  Aviso,
+  CodigoError,
+  Donde,
+  EtapaServidor,
+} from "@/herramientas/tipos";
 
 /**
  * Todos los textos visibles de la interfaz, en español.
@@ -26,8 +31,6 @@ export const textos = {
   },
   herramienta: {
     volver: "Todas las herramientas",
-    noDisponible:
-      "Esta herramienta todavía no está disponible: se procesará en el servidor y esa parte aún no está lista.",
   },
   subida: {
     elegir: (varios: boolean) => (varios ? "Elige tus PDF" : "Elige un PDF"),
@@ -75,7 +78,19 @@ export const textos = {
     descargar: "Descargar",
     empezarDeNuevo: "Empezar de nuevo",
     tituloError: "No se ha podido procesar",
+    /** En qué punto va un trabajo del servidor; se lee bajo «Procesando…». */
+    etapas: {
+      subiendo: "Subiendo el archivo al servidor…",
+      "en-cola": "En cola, esperando turno…",
+      procesando: "El servidor está procesando tu archivo…",
+      descargando: "Descargando el resultado…",
+    } satisfies Record<EtapaServidor, string>,
   },
+  /** Lo que se explica junto a un resultado correcto, por su código. */
+  avisos: {
+    "original-devuelto":
+      "El resultado pesaba lo mismo o más que tu archivo, así que te devolvemos el original sin cambios.",
+  } satisfies Record<Aviso, string>,
   /** Unidades de tamaño; reciben la cifra ya formateada en español. */
   tamanos: {
     bytes: (cifra: string) => `${cifra}\u00a0B`,
@@ -93,10 +108,38 @@ export const textos = {
   },
   /** Nombre y descripción de cada herramienta, por su id. */
   herramientas: {
+    comprimir: {
+      nombre: "Comprimir PDF",
+      descripcion:
+        "Reduce lo que pesa un PDF bajando la resolución de sus imágenes. Elige entre tres niveles.",
+    },
     "ejemplo-navegador": {
       nombre: "Ejemplo en el navegador",
       descripcion:
         "Devuelve el mismo PDF que recibe. Sirve para probar el flujo.",
+    },
+  },
+  /** Opciones propias de cada herramienta. */
+  opciones: {
+    comprimir: {
+      titulo: "Nivel de compresión",
+      niveles: {
+        baja: {
+          nombre: "Baja",
+          descripcion:
+            "Reduce las imágenes de más resolución a unos 300 ppp. Apenas se nota; sirve para imprimir.",
+        },
+        media: {
+          nombre: "Media",
+          descripcion:
+            "Reduce las imágenes de más resolución a unos 150 ppp. Se lee bien en pantalla.",
+        },
+        alta: {
+          nombre: "Alta",
+          descripcion:
+            "Reduce las imágenes de más resolución a unos 72 ppp. El archivo más pequeño; las imágenes pierden detalle.",
+        },
+      },
     },
   },
   errores: {

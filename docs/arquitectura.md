@@ -31,7 +31,7 @@ Caddy sustituye los errores 5xx de la web y sus propios errores (por ejemplo, un
 
 Cada herramienta es una carpeta con la misma forma:
 - una ficha: id, nombre, dónde se ejecuta (navegador o servidor), qué archivos acepta y sus límites;
-- sus opciones;
+- sus opciones y, en la web, si tiene, el componente para elegirlas (`Opciones`);
 - una función `ejecutar(archivos, opciones) → archivo`.
 
 Un registro lista las herramientas activas y una única página genérica (`/herramientas/[id]`) pinta siempre el mismo flujo: subir → opciones → procesar → descargar. Añadir una herramienta es crear una carpeta y apuntarla en el registro. El servidor sigue el mismo patrón en Python.
@@ -50,6 +50,8 @@ Lo esencial del contrato:
 | PDF a Markdown, modo Rápido | Servidor | PyMuPDF4LLM |
 | PDF a Markdown, modo Preciso | Servidor y proveedor de IA externo | API gratuita de NVIDIA, página a página; Gemini como reserva |
 
+Comprimir usa los ajustes de `pdfwrite` que trae Ghostscript, sin retocarlos, porque están probados en muchos PDF y se explican en una línea: `baja` es `/printer` (reduce las imágenes de más resolución a unos 300 ppp), `media` es `/ebook` (a unos 150 ppp; el nivel por defecto) y `alta` es `/screen` (a unos 72 ppp). Ghostscript va siempre con `-dSAFER`, `-dBATCH`, `-dNOPAUSE` y `-dQUIET`, por `subprocess` con una lista de argumentos, sin entrada, con la salida a `/dev/null`, con un entorno sin `GS_OPTIONS` y un tiempo máximo. Si lo comprimido pesa igual o más que el original, o no cabe en el tope de tamaño de archivo del trabajo (el kernel mata a Ghostscript con SIGXFSZ), se devuelve el original (`original.pdf`) con el aviso `original-devuelto`; si no, `comprimido.pdf`. Ghostscript nunca escribe sobre la entrada, aunque esta se llame como una salida.
+
 Fase 2: dividir, extraer y rotar (navegador), marca de agua (navegador), OCR en español (servidor, OCRmyPDF), PDF a Excel/CSV (servidor, pdfplumber o Camelot), PDF a Word (servidor, pdf2docx), proteger o quitar contraseña (navegador si es viable, si no servidor).
 
 ## Trabajos en el servidor
@@ -61,14 +63,15 @@ Un trabajo es un PDF subido que procesa una herramienta de servidor. Todo vive e
 | Ruta | Qué hace |
 |---|---|
 | `POST /api/trabajos?herramienta=<id>` | Crea el trabajo y responde 202 con su `id` y su estado. El cuerpo es el PDF tal cual, con `Content-Type: application/pdf`; las opciones, si las hay, van como objeto JSON en la cabecera `X-Navaja-Opciones`. |
-| `GET /api/trabajos/{id}` | Estado: `en-cola`, `procesando`, `terminado` o `error`, con su `donde`, su `progreso` (hoy ninguna herramienta lo da) y, si ha fallado, su `codigo`. |
+| `GET /api/trabajos/{id}` | Estado: `en-cola`, `procesando`, `terminado` o `error`, con su `donde`, su `progreso` (hoy ninguna herramienta lo da), si ha fallado, su `codigo` y, si ha terminado, su `aviso` (o `null`). |
 | `GET /api/trabajos/{id}/resultado` | Descarga el resultado como adjunto, una sola vez. |
 
 - Un trabajo lleva un solo archivo: las herramientas de servidor previstas (comprimir y Markdown) reciben uno. El nombre del archivo no llega al servidor; la descarga lleva el nombre que fija la herramienta.
 - El id son 256 bits al azar y es la única llave del resultado. Por eso no aparece en ningún registro.
 - La descarga es única: en cuanto se pide, el trabajo deja de existir para cualquier otra petición, y su carpeta se borra al acabar la respuesta, también si se corta a medias. No admite descargas por trozos (`Range`), que gastarían la única descarga.
 - Todas las respuestas llevan `Cache-Control: no-store`, y la descarga, `X-Content-Type-Options: nosniff`.
-- La web habla con estas rutas desde `apps/web/src/lib/cliente-api.ts`, que no acepta ningún estado, `donde` o código que no conozca. Aún no está conectado a la página de herramienta: llega con la primera herramienta de servidor (tareas 10 y 11).
+- La web habla con estas rutas desde `apps/web/src/lib/cliente-api.ts`, que no acepta ningún estado, `donde`, código o aviso que no conozca. La interfaz ejecuta toda herramienta con `ejecutarHerramienta`, que pasa las de servidor a `ejecutarEnServidor` (cargado con `import()`): valida la entrada igual, crea el trabajo, pregunta por el estado cada segundo (dice si está subiendo, en cola, procesándose o descargando) y descarga el resultado al terminar. Al salir de la página (o al ocultarla Next con `<Activity>`) deja de preguntar.
+- Un trabajo terminado puede llevar un `aviso` en su estado, para que la web lo explique junto al resultado. Hoy solo hay uno, `original-devuelto`: el resultado no mejoraba el archivo y se devuelve el original sin cambios (lo usa `comprimir` cuando lo comprimido pesa igual o más). Los avisos son los mismos literales en los dos lados (`Aviso` en `tipos.py` y `tipos.ts`).
 
 Los errores son siempre `{"codigo": "..."}` en kebab-case, nunca rutas, nombres ni mensajes de excepciones:
 
@@ -93,6 +96,7 @@ Los demás códigos de la herramienta (`no-es-pdf`, `demasiados-archivos`…) ll
 
 - La cola admite un número fijo de trabajos sin terminar (las subidas en curso cuentan) y ejecuta uno a la vez, dos como mucho: cada uno es un proceso con su propia memoria.
 - Cada trabajo arranca un proceso de Python nuevo, que no hereda la memoria del servidor, donde están los trozos de las demás subidas en curso. Antes de tocar el PDF, el proceso:
+  - cierra todo descriptor heredado salvo la tubería de respuesta y la entrada y salida estándar (con `spawn` heredaba la tubería del resource tracker de multiprocessing, que corre sin encierro);
   - crea su propio grupo de procesos, para que al matarlo caigan también los programas que lance;
   - manda su salida a `/dev/null`, porque una traza podría llevar rutas o trozos del contenido;
   - se pone límites de memoria, de tamaño de archivo y de CPU, y se ofrece el primero al OOM killer: si falta memoria, que caiga un trabajo antes que el servidor;
@@ -100,13 +104,21 @@ Los demás códigos de la herramienta (`no-es-pdf`, `demasiados-archivos`…) ll
   - vacía su entorno (salvo `PATH` y `LANG`) y lleva temporales, caché y directorio de trabajo a su carpeta.
 - Devuelve el resultado por una tubería en JSON, nunca en pickle, y el servidor lo vuelve a comprobar como si viniera de un desconocido: que el archivo esté dentro de la carpeta del trabajo, con un tipo MIME permitido y un nombre válido.
 - Al pasar del tiempo máximo se mata el grupo entero y el trabajo acaba con `tiempo-agotado`. Al terminar bien también se mata el grupo, para que no quede vivo ningún programa lanzado.
-- Los límites solo se aplican en Linux. Lo que aún falta es aislar los trabajos entre sí: todos corren con el mismo usuario. Landlock y que los nietos no escapen del grupo son requisito previo de la tarea 10 (en `docs/tareas.md`).
+- Justo antes de ejecutar la herramienta, se aísla de los demás trabajos y del servidor, con los que comparte usuario (`seguridad/aislamiento.py`, con `ctypes` y sin dependencias; los motivos y lo descartado, en la [decisión 0006](decisiones/0006-aislar-los-trabajos-con-landlock-y-seccomp.md)). Todo se hereda en los programas que lance:
+  - Landlock: solo lee y escribe en su carpeta (sin ejecutar lo que escriba ahí) y solo lee y ejecuta Python, el paquete y las rutas del sistema que necesitan las herramientas (`/usr`, el cargador de bibliotecas, fuentes y configuración de Ghostscript, `/dev/null`). Nada de `/proc`, donde se verían las órdenes de otros trabajos con la ruta de su carpeta. Con ABI 4 o superior, tampoco se conecta ni escucha por TCP; con ABI 6, ni manda señales ni se conecta a sockets abstractos fuera de su trabajo.
+  - seccomp (con EPERM): `setsid` y `setpgid`, así que nada sale de su grupo de procesos y `killpg` lo alcanza todo, aunque el propio proceso haya muerto; `inotify` y `fanotify`, con los que vería crearse las carpetas de los demás trabajos y conocería sus id (la llave de cada resultado); `socket` y `socketpair`, porque Landlock solo limita TCP y quedarían UDP y los sockets UNIX con ruta; e `io_uring_setup`, que permitiría crear sockets sin pasar por `socket`. Ni Python ni Ghostscript necesitan nada de eso en un trabajo. Los números de cada llamada están comprobados con las tablas del kernel para x86_64 y aarch64; en otra arquitectura no hay filtro y la API lo avisa al arrancar.
+  - Landlock y seccomp solo encierran al hilo que los pone (y lo que lance después): si el proceso tuviera más de un hilo, el trabajo falla.
+  - `PR_SET_CHILD_SUBREAPER`: los descendientes huérfanos cuelgan de él. Tras responder, el proceso espera a que el servidor lo mate, y el servidor mata antes a todos sus descendientes (los busca en `/proc`).
+  - Si algo de esto falla, el trabajo falla: mejor que correr sin aislar.
+- Sin Landlock en el kernel, la API no arranca, salvo con `NAVAJA_PERMITIR_SIN_LANDLOCK=1`: entonces lo avisa una vez al arrancar y los trabajos corren sin Landlock. Al arrancar registra siempre la ABI de Landlock en una línea fija y avisa de lo que falta: sin red con ABI menor que 4 y sin señales (un trabajo podría mandarlas al servidor) con ABI menor que 6. Tampoco arranca si la carpeta de trabajos cae dentro de una ruta que los trabajos pueden leer: cada uno leería las carpetas de los demás.
+- Kernel recomendado: 6.12 o posterior (Landlock ABI 6), para tener todo lo anterior. Con uno más antiguo la API arranca y lo avisa; exigir un mínimo en producción es una decisión pendiente (ver `docs/tareas.md`). Se eligió fallar cerrado porque no se sabe aún el kernel del servidor y la promesa de privacidad depende de que un trabajo no lea los de otros: quien despliega decide a sabiendas.
+- Los límites y el aislamiento solo se aplican en Linux.
 
 ### Temporales y borrado
 
 - Cada trabajo tiene una carpeta, con su id como nombre y permisos 0700, dentro de `NAVAJA_CARPETA_TRABAJOS` (en el contenedor, el tmpfs `/trabajos`). Esa carpeta base debe ser del usuario de la API y tener permisos 0700, o la API no arranca: fuera del contenedor está por defecto en el temporal del sistema, con un nombre predecible que otro usuario podría ocupar antes.
 - La subida se escribe por trozos directamente en la carpeta del trabajo, con un nombre fijo. Nada pasa por `/tmp`.
-- Un presupuesto de bytes evita que se llene la carpeta de trabajos: cada subida aparta su tope al empezar, se ajusta a lo recibido y después al tamaño del resultado. Lo que escribe un trabajo mientras se procesa aún no cuenta (apuntado para la tarea 10).
+- Un presupuesto de bytes evita que se llene la carpeta de trabajos: cada subida aparta su tope al empezar, se ajusta a lo recibido y después al tamaño del resultado. Lo que escribe un trabajo mientras se procesa (los temporales de Ghostscript) aún no cuenta: queda el margen del tmpfs (apuntado en `docs/tareas.md`).
 - Se borra:
   - al descargar el resultado, en cuanto acaba la respuesta;
   - en cuanto un trabajo falla o una subida se rechaza o se corta (el trabajo con `error` se queda en memoria, sin archivos, para que la web vea su código);
@@ -154,6 +166,8 @@ Los de la API se leen de variables de entorno al arrancar (`apps/api/src/navaja_
 | Tamaño de cada archivo que escribe un trabajo (solo Linux) | 100 MiB | fijo |
 | Bytes de todos los trabajos a la vez | 448 MiB, de un tmpfs de 512 MB | `NAVAJA_PRESUPUESTO_TRABAJOS_MB` |
 | Caducidad desde la subida | 870 s; con la limpieza cada 30 s, todo se borra como mucho a los 15 minutos | `NAVAJA_CADUCIDAD_S` |
+| Arrancar sin Landlock (solo Linux) | No: la API no arranca | `NAVAJA_PERMITIR_SIN_LANDLOCK=1` |
+| Tiempo de Ghostscript en `comprimir` | Lo que le queda al trabajo menos 10 s (o la mitad, si queda poco) | sale de `NAVAJA_TIEMPO_MAXIMO_S` |
 | Páginas: comprimir / Markdown Rápido / Preciso | 300 / 300 / 30 | — (tarea 11 y siguientes) |
 | Trabajos por IP | 10 cada 10 minutos, 40 al día | — (tarea 18) |
 | Cupo global del modo Preciso | 300 páginas al día | — (tarea 17) |
@@ -189,7 +203,7 @@ apps/web/src/textos/es.ts         todos los textos de la interfaz
 apps/web/e2e/                     pruebas con Playwright
 apps/api/src/navaja_api/          main.py, config.py
 apps/api/src/navaja_api/trabajos/       rutas /api/trabajos, subida, gestor, cola, proceso del trabajo, estados, limpieza, bitácora
-apps/api/src/navaja_api/seguridad/      validación de PDF, errores sin datos, endurecimiento del proceso; límites por IP y cupos (tarea 18)
+apps/api/src/navaja_api/seguridad/      validación de PDF, errores sin datos, endurecimiento y aislamiento del proceso del trabajo; límites por IP y cupos (tarea 18)
 apps/api/src/navaja_api/herramientas/   contrato.py, registro.py y una carpeta por herramienta
 apps/api/src/navaja_api/ia/             proveedor.py, nvidia.py, gemini.py
 apps/api/tests/                   unitarias, de contrato, de integración y PDF de prueba

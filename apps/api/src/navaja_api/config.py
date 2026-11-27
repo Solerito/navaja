@@ -48,6 +48,9 @@ class Config:
     caducidad_s: float = CADUCIDAD_S_POR_DEFECTO
     """Tiempo desde la subida tras el que se borra el trabajo, esté como esté."""
     intervalo_limpieza_s: float = INTERVALO_LIMPIEZA_S_POR_DEFECTO
+    permitir_sin_landlock: bool = False
+    """En Linux, sin Landlock en el kernel la API no arranca, salvo que esto sea `True`: los
+    trabajos correrían sin aislarse de los demás. Solo con `NAVAJA_PERMITIR_SIN_LANDLOCK=1`."""
 
     def __post_init__(self) -> None:
         if not self.carpeta_trabajos.is_absolute():
@@ -83,6 +86,17 @@ def _entero(entorno: Mapping[str, str], nombre: str, por_defecto: int) -> int:
         raise ValueError(f"{nombre} debe ser un número entero.") from None
 
 
+def _interruptor(entorno: Mapping[str, str], nombre: str) -> bool:
+    """`1` es sí; vacío o `0`, no. Cualquier otro valor no arranca: un «true» o un «sí» mal
+    entendidos no deben cambiar el aislamiento."""
+    texto = entorno.get(nombre, "").strip()
+    if texto in ("", "0"):
+        return False
+    if texto == "1":
+        return True
+    raise ValueError(f"{nombre} debe ser 0 o 1.")
+
+
 def leer_config(entorno: Mapping[str, str] | None = None) -> Config:
     """Construye la configuración a partir de `entorno` (por defecto, `os.environ`)."""
     entorno = os.environ if entorno is None else entorno
@@ -107,4 +121,5 @@ def leer_config(entorno: Mapping[str, str] | None = None) -> Config:
         )
         * MIB,
         caducidad_s=_entero(entorno, "NAVAJA_CADUCIDAD_S", CADUCIDAD_S_POR_DEFECTO),
+        permitir_sin_landlock=_interruptor(entorno, "NAVAJA_PERMITIR_SIN_LANDLOCK"),
     )

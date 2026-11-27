@@ -49,9 +49,9 @@ Hay cuatro piezas que, una vez haya herramientas y una web que las use, cuesta c
 - Lo que va del servidor al proceso (la función y sus argumentos) sí viaja con pickle: son datos del propio servidor. Lo que vuelve, nunca.
 - El proceso es `daemon=True`, y un proceso así no puede crear procesos de `multiprocessing`. OCRmyPDF (fase 2) tendrá que lanzarse con `subprocess`.
 - Los límites solo se aplican en Linux, y aún no se han comprobado dentro del contenedor.
-- El proceso aparte limita lo que puede gastar un trabajo, pero no lo aísla de los demás: todos corren con el mismo usuario. Landlock y que los nietos no escapen de `killpg` son requisito previo de la tarea 10 (apuntado en `docs/tareas.md`).
+- El proceso aparte limita lo que puede gastar un trabajo, pero no lo aísla de los demás: todos corren con el mismo usuario. El aislamiento se añadió en la tarea 10, antes de exponer Ghostscript: Landlock, seccomp y subreaper, y el servidor mata a los descendientes del proceso antes que al grupo ([decisión 0006](0006-aislar-los-trabajos-con-landlock-y-seccomp.md)).
 - Si la descarga se corta, el resultado se pierde y hay que volver a subir el archivo. La web debe explicarlo (`trabajo-no-encontrado`).
 - Caddy no puede tener tiempos máximos de lectura ni de escritura, porque cortarían una descarga lenta y la gastarían. La subida lenta la corta la API (`NAVAJA_TIEMPO_SUBIDA_S`).
 - Un trabajo lleva un solo archivo. Una herramienta de servidor que necesite varios obliga a cambiar la ruta y a revisar esta decisión.
-- Con una cola larga, un trabajo puede caducar antes de ejecutarse: con los valores por defecto, 10 trabajos de 2 minutos suman más que los 870 s. Está apuntado para cuando la web use el cliente.
+- Con una cola larga, un trabajo puede caducar antes de ejecutarse: con los valores por defecto, 10 trabajos de 2 minutos suman más que los 870 s. La web ya usa el cliente y dice «En cola, esperando turno…» mientras espera, pero si el trabajo caduca solo ve `trabajo-no-encontrado`. Está apuntado en `docs/tareas.md`.
 - Reiniciar la API pierde todos los trabajos en curso: al arrancar se vacía la carpeta.

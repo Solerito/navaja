@@ -23,3 +23,17 @@ export type CodigoError =
   | "subida-lenta"
   | "cola-llena"
   | "trabajo-no-encontrado";
+
+/**
+ * Avisos que acompañan a un resultado correcto. Cada uno tiene su texto en `es.ts`.
+ * Mismos literales que `Aviso` en `apps/api`. «original-devuelto»: el resultado no
+ * mejoraba el archivo y se devuelve el original sin cambios.
+ */
+export type Aviso = "original-devuelto";
+
+/** En qué punto va un trabajo del servidor, para explicarlo mientras se espera. */
+export type EtapaServidor =
+  | "subiendo"
+  | "en-cola"
+  | "procesando"
+  | "descargando";

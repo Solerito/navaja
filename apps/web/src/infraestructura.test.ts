@@ -927,6 +927,22 @@ describe("CI: versiones e imágenes", () => {
     expect(entorno).toContain("UV_PYTHON_DOWNLOADS: never");
   });
 
+  it("la API instala Ghostscript antes de las pruebas, que lo exigen en la CI", () => {
+    const lista = pasos("api");
+    const instalar = lista.findIndex((p) =>
+      /apt-get install -y --no-install-recommends ghostscript$/.test(
+        campo(p, "run") ?? "",
+      ),
+    );
+    const pruebas = lista.findIndex((p) => campo(p, "run") === "uv run pytest");
+    expect(instalar).toBeGreaterThan(-1);
+    expect(pruebas).toBeGreaterThan(instalar);
+    // Las pruebas que necesitan `gs` solo fallan (en vez de saltarse) con `CI`,
+    // que GitHub define: nadie debe quitarla en el job.
+    const entorno = valor(trabajos.get("api")?.get("env")) ?? "";
+    expect(entorno).not.toMatch(/^CI:/m);
+  });
+
   it("la etiqueta tiene el formato del ejemplo de NAVAJA_ETIQUETA", () => {
     const ejemplo =
       /^NAVAJA_ETIQUETA=(\S+)$/m.exec(leer("infra/.env.example"))?.[1] ?? "";
@@ -1030,6 +1046,32 @@ describe("CI: script de comprobación de los contenedores", () => {
     );
   });
 
+  it("comprime de punta a punta con Ghostscript dentro del contenedor", () => {
+    for (const orden of [
+      '"$base/api/trabajos?herramienta=comprimir"',
+      'comprobar 200 "$base/api/trabajos/$id_comprimir"',
+      `contiene '"aviso":"original-devuelto"'`,
+      'comprobar 200 "$base/api/trabajos/$id_comprimir/resultado"',
+      'cmp -s "$cuerpo" "$pdf_comprimir"',
+      "grep -qF 'herramienta=comprimir' \"$registros\"",
+      'for secreto in "$id_comprimir" "$(basename "$pdf_comprimir")"; do',
+    ]) {
+      expect(script).toContain(orden);
+    }
+    // Antes de parar la API.
+    expect(script.indexOf("herramienta=comprimir")).toBeLessThan(
+      script.indexOf("docker compose stop api"),
+    );
+  });
+
+  it("imprime la versión de Ghostscript de la imagen, con la API en marcha", () => {
+    const orden = "docker compose exec -T api gs --version";
+    expect(script).toContain(orden);
+    expect(script.indexOf(orden)).toBeLessThan(
+      script.indexOf("docker compose stop api"),
+    );
+  });
+
   it("tras el trabajo, los registros no llevan el id, el nombre ni el contenido", () => {
     const registros = script.indexOf(
       "docker compose logs --no-color api proxy",
@@ -1058,5 +1100,20 @@ describe("compose: herramienta de ejemplo", () => {
     for (const ruta of ["infra/compose.yaml", "infra/compose.prod.yaml"]) {
       expect(leer(ruta)).not.toContain(variable);
     }
+  });
+});
+
+describe("compose: aislamiento de los trabajos", () => {
+  const variable = "NAVAJA_PERMITIR_SIN_LANDLOCK";
+
+  it("ningún compose permite arrancar la API sin Landlock", () => {
+    for (const ruta of [
+      "infra/compose.yaml",
+      "infra/compose.override.yaml",
+      "infra/compose.prod.yaml",
+    ]) {
+      expect(leer(ruta)).not.toContain(variable);
+    }
+    expect(efectivo(local, "api", "environment") ?? "").not.toContain(variable);
   });
 });

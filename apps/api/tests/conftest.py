@@ -1,7 +1,9 @@
-"""Fixtures comunes: PDF de prueba escritos a mano y carpeta del trabajo."""
+"""Fixtures comunes: PDF de prueba escritos a mano, carpeta del trabajo y programas externos."""
 
 import logging
-from collections.abc import Callable, Iterator
+import os
+import shutil
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 import pytest
@@ -87,3 +89,31 @@ def herramienta_ejemplo(monkeypatch: pytest.MonkeyPatch) -> None:
     """Publica la herramienta de ejemplo, apagada por defecto. Los procesos de los trabajos
     heredan el entorno al arrancar. Una prueba la apaga con `monkeypatch.delenv`."""
     monkeypatch.setenv("NAVAJA_HERRAMIENTA_EJEMPLO", "1")
+
+
+def _exigir_programas(programas: Iterable[str]) -> None:
+    """Se salta la prueba si falta alguno de los programas, salvo en la CI (variable `CI`
+    definida, como en GitHub Actions), donde falla: allí deben estar instalados."""
+    faltan = [programa for programa in programas if shutil.which(programa) is None]
+    if not faltan:
+        return
+    if os.environ.get("CI"):
+        pytest.fail(f"En la CI deben estar instalados: {', '.join(faltan)}")
+    pytest.skip(f"No está instalado: {', '.join(faltan)}")
+
+
+@pytest.fixture
+def requerir_programas() -> Callable[[object], None]:
+    """Devuelve una función que salta (o, en la CI, hace fallar) la prueba si falta algún
+    programa de los que lanza la herramienta (`herramienta.programas`)."""
+
+    def requerir(herramienta: object) -> None:
+        _exigir_programas(getattr(herramienta, "programas", ()))
+
+    return requerir
+
+
+@pytest.fixture
+def ghostscript() -> None:
+    """Para las pruebas que lanzan Ghostscript de verdad."""
+    _exigir_programas(["gs"])

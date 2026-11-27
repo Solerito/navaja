@@ -71,7 +71,13 @@ def test_crear_consultar_y_descargar(cliente: TestClient, base: Path, pdf: bytes
     assert respuesta.headers["cache-control"] == "no-store"
 
     estado = _esperar_fin(cliente, cuerpo["id"])
-    assert estado == {"estado": "terminado", "donde": "servidor", "progreso": None, "codigo": None}
+    assert estado == {
+        "estado": "terminado",
+        "donde": "servidor",
+        "progreso": None,
+        "codigo": None,
+        "aviso": None,
+    }
 
     descarga = cliente.get(f"/api/trabajos/{cuerpo['id']}/resultado")
     assert descarga.status_code == 200

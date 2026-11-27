@@ -81,6 +81,10 @@ jobs:
           checksum: f97935763c04be3e692460a7aaeaaab8fc3b78fcf8b389da820b38ae7423a638
           enable-cache: true
           cache-dependency-glob: apps/api/uv.lock
+      # Ghostscript para las pruebas de `comprimir`. Con `CI` definida (GitHub
+      # la pone), las pruebas que lo necesitan fallan si falta, en vez de saltarse.
+      - name: Instalar Ghostscript
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ghostscript
       # `--locked`: falla si `uv.lock` no cuadra con `pyproject.toml`.
       - name: Instalar dependencias
         run: uv sync --locked

@@ -1,10 +1,18 @@
 import {
+  type Aviso,
   type CodigoError,
+  type Contexto,
+  comoErrorHerramienta,
   type Donde,
   ErrorHerramienta,
+  type HerramientaServidor,
   type IdHerramienta,
   type Resultado,
+  validarEntrada,
 } from "@/herramientas/contrato";
+import { textos } from "@/textos/es";
+
+export type { EtapaServidor } from "@/herramientas/contrato";
 
 /**
  * Cliente de `/api/trabajos`: crear un trabajo, consultar su estado y descargar
@@ -25,10 +33,17 @@ export interface TrabajoCreado {
 
 export type EstadoConsultado =
   | {
-      readonly estado: "en-cola" | "procesando" | "terminado";
+      readonly estado: "en-cola" | "procesando";
       readonly donde: DondeServidor;
       /** Fracción entre 0 y 1, o `null` si el servidor no la sabe. */
       readonly progreso: number | null;
+    }
+  | {
+      readonly estado: "terminado";
+      readonly donde: DondeServidor;
+      readonly progreso: number | null;
+      /** Lo que hay que explicar junto al resultado, o `null`. */
+      readonly aviso: Aviso | null;
     }
   | {
       readonly estado: "error";
@@ -66,6 +81,9 @@ const ESTADOS = [
   "terminado",
   "error",
 ] as const satisfies readonly EstadoTrabajo[];
+
+/** Los que la web sabe explicar: los de `textos.avisos`, que tiene uno por cada `Aviso`. */
+const AVISOS = Object.keys(textos.avisos) as readonly Aviso[];
 
 /** Tipos de resultado que puede devolver el servidor (`TIPOS_MIME_PERMITIDOS`). */
 const TIPOS_RESULTADO = [
@@ -209,6 +227,14 @@ export async function consultarEstado(
     progreso <= 1
       ? progreso
       : null;
+  if (estado === "terminado") {
+    // Un aviso que no se conoce no se puede explicar: la respuesta no vale.
+    const aviso =
+      cuerpo.aviso === null || cuerpo.aviso === undefined
+        ? null
+        : (deLaLista(AVISOS, cuerpo.aviso) ?? noValida());
+    return { estado, donde, progreso: fraccion, aviso };
+  }
   return { estado, donde, progreso: fraccion };
 }
 
@@ -254,4 +280,96 @@ export async function descargarResultado(
     return noValida();
   }
   return { nombre, datos: new Blob([datos], { type: tipo }) };
+}
+
+export interface ContextoServidor extends Contexto {
+  /** Milisegundos entre consultas del estado (por defecto, `INTERVALO_CONSULTA_MS`). */
+  readonly intervaloMs?: number;
+}
+
+/**
+ * Cada cuánto se pregunta por el estado: un trabajo dura segundos o minutos y
+ * la consulta es una respuesta JSON pequeña.
+ */
+export const INTERVALO_CONSULTA_MS = 1000;
+
+/** Espera `ms` o hasta que se cancele (entonces falla con `AbortError`). */
+function esperar(ms: number, senal?: AbortSignal): Promise<void> {
+  return new Promise((resolver, rechazar) => {
+    if (senal?.aborted) {
+      rechazar(senal.reason);
+      return;
+    }
+    const alCancelar = () => {
+      clearTimeout(temporizador);
+      rechazar(senal?.reason);
+    };
+    const temporizador = setTimeout(() => {
+      senal?.removeEventListener("abort", alCancelar);
+      resolver();
+    }, ms);
+    senal?.addEventListener("abort", alCancelar, { once: true });
+  });
+}
+
+/**
+ * Ejecuta una herramienta de servidor (la interfaz llega aquí a través de
+ * `ejecutarHerramienta`): valida la entrada igual, sube el archivo,
+ * pregunta por el estado hasta que termina y descarga el resultado (una sola
+ * vez: el servidor lo borra al servirlo). Al cancelar deja de preguntar; el
+ * servidor borra el trabajo al caducar. Falla siempre con `ErrorHerramienta`.
+ */
+export async function ejecutarEnServidor<Opciones>(
+  herramienta: HerramientaServidor<Opciones>,
+  archivos: readonly File[],
+  opciones: Opciones,
+  contexto: ContextoServidor = {},
+): Promise<Resultado> {
+  const { senal, avisarEtapa, avisarProgreso } = contexto;
+  const intervalo = contexto.intervaloMs ?? INTERVALO_CONSULTA_MS;
+  try {
+    senal?.throwIfAborted();
+    // El tipo ya lo impide; esto cubre llamadas desde código sin tipos.
+    if ((herramienta.ficha.donde as Donde) === "navegador") {
+      throw new ErrorHerramienta("desconocido");
+    }
+    await validarEntrada(herramienta.ficha, archivos);
+    if (!esObjeto(opciones)) {
+      throw new ErrorHerramienta("opciones-no-validas");
+    }
+    // Un trabajo lleva un solo archivo (ver `docs/arquitectura.md`).
+    const [archivo] = archivos;
+    if (archivo === undefined || archivos.length > 1) {
+      throw new ErrorHerramienta("demasiados-archivos");
+    }
+    senal?.throwIfAborted();
+    avisarEtapa?.("subiendo");
+    const { id } = await crearTrabajo(
+      herramienta.ficha.id,
+      archivo,
+      opciones,
+      senal,
+    );
+    let aviso: Aviso | null;
+    for (;;) {
+      const estado = await consultarEstado(id, senal);
+      if (estado.estado === "error") {
+        throw new ErrorHerramienta(estado.codigo);
+      }
+      if (estado.estado === "terminado") {
+        aviso = estado.aviso;
+        break;
+      }
+      avisarEtapa?.(estado.estado);
+      if (estado.progreso !== null) {
+        avisarProgreso?.(estado.progreso);
+      }
+      await esperar(intervalo, senal);
+    }
+    avisarEtapa?.("descargando");
+    const resultado = await descargarResultado(id, senal);
+    return aviso === null ? resultado : { ...resultado, aviso };
+  } catch (error) {
+    throw comoErrorHerramienta(error, senal);
+  }
 }

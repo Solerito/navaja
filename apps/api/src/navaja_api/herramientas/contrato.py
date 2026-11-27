@@ -5,12 +5,13 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, get_args
 
 from pydantic import BaseModel, ValidationError
 
 from navaja_api.herramientas.tipos import (
     MENSAJES,
+    Aviso,
     CodigoError,
     Donde,
     Entrada,
@@ -21,8 +22,10 @@ from navaja_api.herramientas.tipos import (
 from navaja_api.seguridad.validacion import validar_entrada
 
 __all__ = [
+    "AVISOS",
     "MENSAJES",
     "TIPOS_MIME_PERMITIDOS",
+    "Aviso",
     "CodigoError",
     "Donde",
     "Entrada",
@@ -37,6 +40,7 @@ __all__ = [
 
 # Lista cerrada: cada tipo nuevo se añade a propósito junto con la herramienta que lo produce.
 TIPOS_MIME_PERMITIDOS = frozenset({"application/pdf", "text/markdown", "application/zip"})
+AVISOS: frozenset[str] = frozenset(get_args(Aviso))
 
 # Nombre de descarga fijo en kebab-case con extensión: nunca deriva del nombre original.
 _NOMBRE_SUGERIDO = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\.[a-z0-9]+")
@@ -48,11 +52,16 @@ class Resultado:
     """Archivo de salida. Tras `ejecutar_herramienta` es absoluta y está dentro de la carpeta."""
     tipo_mime: str
     nombre_sugerido: str
+    aviso: Aviso | None = None
+    """Lo que la web debe explicar junto al resultado; `None` si no hay nada que decir."""
 
 
 class Herramienta[Opciones: BaseModel](Protocol):
     ficha: Ficha
     tipo_opciones: type[Opciones]
+    programas: tuple[str, ...]
+    """Programas externos que lanza (p. ej. `gs`). Sin ellos, las pruebas que la ejecutan se
+    saltan fuera de la CI y fallan dentro."""
 
     def ejecutar(
         self, archivos: list[Path], carpeta_trabajo: Path, opciones: Opciones
@@ -68,6 +77,10 @@ def comprobar_resultado(resultado: object, carpeta: Path) -> Resultado:
     del trabajo: no se fía de él.
     """
     if not isinstance(resultado, Resultado):
+        raise ErrorHerramienta("desconocido")
+    if resultado.aviso is not None and not (
+        isinstance(resultado.aviso, str) and resultado.aviso in AVISOS
+    ):
         raise ErrorHerramienta("desconocido")
     if resultado.tipo_mime not in TIPOS_MIME_PERMITIDOS:
         raise ErrorHerramienta("desconocido")

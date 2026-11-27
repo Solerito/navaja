@@ -142,11 +142,14 @@ async def crear_trabajo(request: Request) -> Response:
 
 
 def _estado(trabajo: Trabajo) -> dict[str, object]:
+    resultado = trabajo.resultado
     return {
         "estado": trabajo.estado,
         "donde": trabajo.donde,
         "progreso": trabajo.progreso,
         "codigo": trabajo.codigo,
+        # Solo con el trabajo terminado: lo que la web debe explicar junto al resultado.
+        "aviso": resultado.aviso if trabajo.estado == "terminado" and resultado else None,
     }
 
 
