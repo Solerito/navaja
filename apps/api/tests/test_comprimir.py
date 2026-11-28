@@ -116,8 +116,9 @@ class _GhostscriptFalso:
 
 
 @pytest.fixture
-def falso(monkeypatch: pytest.MonkeyPatch) -> _GhostscriptFalso:
-    gs = _GhostscriptFalso()
+def falso(monkeypatch: pytest.MonkeyPatch, pdf_en_bytes: Callable[..., bytes]) -> _GhostscriptFalso:
+    # Por defecto escribe un PDF válido de una página, como la entrada de las pruebas.
+    gs = _GhostscriptFalso(salida=pdf_en_bytes())
     monkeypatch.setattr(modulo.shutil, "which", lambda nombre: f"/usr/bin/{nombre}")
     monkeypatch.setattr(modulo.subprocess, "run", gs)
     monkeypatch.setenv("GS_OPTIONS", "-dNOSAFER")
@@ -180,10 +181,14 @@ def test_si_pesa_menos_devuelve_el_comprimido(
 
 @pytest.mark.parametrize("extra", [0, 1, 5000])
 def test_si_pesa_igual_o_mas_devuelve_el_original_y_avisa(
-    extra: int, falso: _GhostscriptFalso, pdf_de_prueba: CrearPdf, carpeta_trabajo: Path
+    extra: int,
+    falso: _GhostscriptFalso,
+    pdf_de_prueba: CrearPdf,
+    pdf_en_bytes: Callable[..., bytes],
+    carpeta_trabajo: Path,
 ) -> None:
     entrada = pdf_de_prueba(tamano=4096)
-    falso.salida = b"%PDF-1.7\n" + b"x" * (4096 - 9 + extra)
+    falso.salida = pdf_en_bytes(4096 + extra)
     resultado = ejecutar_herramienta(comprimir, [entrada], carpeta_trabajo, {})
     assert resultado.aviso == "original-devuelto"
     assert resultado.nombre_sugerido == "original.pdf"
@@ -193,12 +198,12 @@ def test_si_pesa_igual_o_mas_devuelve_el_original_y_avisa(
 
 
 def test_el_original_dentro_de_la_carpeta_no_ocupa_el_doble(
-    falso: _GhostscriptFalso, carpeta_trabajo: Path
+    falso: _GhostscriptFalso, pdf_en_bytes: Callable[..., bytes], carpeta_trabajo: Path
 ) -> None:
     # Como en un trabajo de verdad: la entrada está en la carpeta y se borra al terminar.
     entrada = carpeta_trabajo / "entrada.pdf"
-    entrada.write_bytes(b"%PDF-1.4\n" + b"%" * 100 + b"\n%%EOF\n")
-    falso.salida = b"%PDF-1.7\n" + b"x" * 500
+    entrada.write_bytes(pdf_en_bytes(600))
+    falso.salida = pdf_en_bytes(700)
     resultado = ejecutar_herramienta(comprimir, [entrada], carpeta_trabajo, {})
     original = entrada.read_bytes()
     entrada.unlink()
@@ -329,7 +334,8 @@ def test_un_pdf_raro_no_cuelga_ni_escribe_fuera(nombre: str, tmp_path: Path) -> 
     try:
         resultado = ejecutar_herramienta(comprimir, [entrada], carpeta, {"nivel": "alta"})
     except ErrorHerramienta as error:
-        assert error.codigo in ("desconocido", "tiempo-agotado")
+        # Los rotos que qpdf no puede reparar ya no llegan a Ghostscript (validación común).
+        assert error.codigo in ("desconocido", "tiempo-agotado", "pdf-danado", "sin-paginas")
     else:
         assert resultado.ruta.is_relative_to(carpeta.resolve())
         assert resultado.ruta.read_bytes().startswith(b"%PDF-")

@@ -1,6 +1,6 @@
 # 0005. Trabajos en un proceso aparte, subida en crudo y descarga única
 
-Estado: propuesta en la tarea 09 (pull request en revisión).
+Estado: aceptada en la tarea 09 (pull request #6).
 
 ## Contexto
 

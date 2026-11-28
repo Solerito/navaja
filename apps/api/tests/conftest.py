@@ -1,11 +1,15 @@
 """Fixtures comunes: PDF de prueba escritos a mano, carpeta del trabajo y programas externos."""
 
+import io
 import logging
 import os
+import random
 import shutil
 from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
+import pikepdf
 import pytest
 
 _OBJETOS = (
@@ -51,6 +55,74 @@ def bytes_de_pdf(tamano: int | None = None) -> bytes:
         datos = _construir(relleno)
     # Como mucho falta un byte: un salto de línea al final sigue siendo válido.
     return datos + b"\n" * (tamano - len(datos))
+
+
+@pytest.fixture
+def pdf_en_bytes() -> Callable[..., bytes]:
+    """`bytes_de_pdf`: los bytes de un PDF válido de una página; con `tamano`, exactamente de
+    ese tamaño. Para lo que escribe un Ghostscript simulado."""
+    return bytes_de_pdf
+
+
+def _con_pikepdf(
+    paginas: int = 1,
+    *,
+    relleno: int = 0,
+    titulo: str | None = None,
+    ajustar: Callable[[pikepdf.Pdf], None] | None = None,
+    **guardar: object,
+) -> bytes:
+    """Un PDF de `paginas` páginas en blanco generado con pikepdf.
+
+    Con `relleno`, un flujo sin usar de ese tamaño (aleatorio: pikepdf comprime los flujos al
+    guardar y unos ceros no pesarían nada); con `titulo`, el título de la información del
+    documento; con `ajustar`, se aplica al PDF antes de guardarlo; `guardar` va a `save`.
+    """
+    salida = io.BytesIO()
+    with pikepdf.new() as pdf:
+        for _ in range(paginas):
+            pdf.add_blank_page()
+        if relleno:
+            pdf.Root.Relleno = pdf.make_stream(random.Random(1).randbytes(relleno))
+        if titulo is not None:
+            pdf.docinfo.Title = titulo
+        if ajustar is not None:
+            ajustar(pdf)
+        pdf.save(salida, **guardar)  # type: ignore[arg-type]
+    return salida.getvalue()
+
+
+def _a_mano(objetos: list[bytes], trailer: bytes = b"") -> bytes:
+    """PDF con esos objetos (el 1 es el catálogo), su tabla de referencias y `trailer` dentro
+    del diccionario del tráiler."""
+    partes = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for numero, objeto in enumerate(objetos, start=1):
+        offsets.append(len(partes))
+        partes += b"%d 0 obj\n" % numero + objeto + b"\nendobj\n"
+    inicio = len(partes)
+    partes += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objetos) + 1)
+    for offset in offsets:
+        partes += b"%010d 00000 n \n" % offset
+    partes += b"trailer\n<< /Size %d /Root 1 0 R " % (len(objetos) + 1) + trailer + b">>\n"
+    partes += b"startxref\n%d\n%%%%EOF\n" % inicio
+    return bytes(partes)
+
+
+@dataclass(frozen=True)
+class Pdfs:
+    """Generadores de PDF de prueba: `con_pikepdf` (válidos, con opciones) y `a_mano` (con los
+    objetos que se quiera, también rotos)."""
+
+    con_pikepdf: Callable[..., bytes] = _con_pikepdf
+    a_mano: Callable[..., bytes] = _a_mano
+
+
+@pytest.fixture
+def pdfs() -> Pdfs:
+    """Los generadores de `Pdfs`. Los casos de prueba de cada módulo los reciben como
+    argumento: los módulos de prueba no pueden importar este archivo."""
+    return Pdfs()
 
 
 @pytest.fixture

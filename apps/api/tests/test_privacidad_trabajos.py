@@ -72,8 +72,14 @@ def test_los_registros_solo_llevan_lo_permitido(
         assert id_trabajo not in texto
         assert str(tmp_path) not in texto
 
-    # Sí queda la línea permitida: herramienta, tamaño, páginas, duración y resultado.
-    lineas = [r.getMessage() for r in caplog.records if r.name == "navaja.trabajos"]
+    # Sí queda la línea permitida: herramienta, tamaño, páginas, duración y resultado. En Linux,
+    # el mismo registro lleva al arrancar los avisos fijos de Landlock y seccomp (revisados
+    # arriba como el resto): aquí solo cuentan las líneas de trabajo.
+    lineas = [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "navaja.trabajos" and r.getMessage().startswith("trabajo ")
+    ]
     esperado = "terminado" if cuerpo == "pdf" else "no-es-pdf"
     assert len(lineas) == 1
     assert lineas[0].startswith(f"trabajo herramienta=ejemplo-servidor tamano={len(datos)} ")
