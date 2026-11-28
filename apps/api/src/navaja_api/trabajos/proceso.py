@@ -69,6 +69,9 @@ def cerrar_descriptores_heredados(conservar: int) -> None:
     hacer que el tracker escribiera lo que quisiera en la salida de errores del servidor o
     borrara memoria compartida del mismo usuario. Se olvida también en el propio módulo: si
     algo lo necesitara después, arrancaría otro tracker, ya dentro del encierro.
+
+    También cierra el extremo de escritura del `sentinel` de multiprocessing: por eso el padre
+    no espera a `proceso.sentinel` en POSIX, sino a `sentinela_del_proceso` (`cola.py`).
     """
     if os.name != "posix":
         return
@@ -80,11 +83,15 @@ def cerrar_descriptores_heredados(conservar: int) -> None:
         maximo = os.sysconf("SC_OPEN_MAX")
     except (OSError, ValueError):
         maximo = 65536
+    # Nunca un rango vacío: en Linux, `os.closerange(a, a)` llama a `close_range(a, a - 1)` y,
+    # con `a = 0`, el -1 se lee sin signo y cierra todos los descriptores, también la tubería.
     siguiente = 0
     for descriptor in sorted(quedan):
-        os.closerange(siguiente, descriptor)
+        if siguiente < descriptor:
+            os.closerange(siguiente, descriptor)
         siguiente = descriptor + 1
-    os.closerange(siguiente, max(maximo, siguiente))
+    if siguiente < maximo:
+        os.closerange(siguiente, maximo)
     from multiprocessing import resource_tracker
 
     with contextlib.suppress(AttributeError):

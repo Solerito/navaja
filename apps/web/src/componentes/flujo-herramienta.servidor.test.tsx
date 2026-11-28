@@ -183,6 +183,46 @@ describe("flujo de servidor: comprimir", () => {
     );
   });
 
+  it.each([
+    "pdf-protegido",
+    "pdf-danado",
+    "demasiadas-paginas",
+    "sin-paginas",
+  ] as const)(
+    "si la validación del servidor falla con %s, lo explica",
+    async (codigo) => {
+      const usuario = userEvent.setup();
+      servidorFalso([estado("error", { codigo })]);
+      render(<FlujoHerramienta id="comprimir" />);
+      await subirYProcesar(usuario);
+
+      await screen.findByRole("heading", { name: textos.flujo.tituloError });
+      expect(screen.getByRole("alert").textContent).toContain(
+        textos.errores[codigo],
+      );
+    },
+  );
+
+  it("si la firma deja de valer, lo explica junto al comprimido", async () => {
+    const usuario = userEvent.setup();
+    servidorFalso([estado("terminado", { aviso: "firma-invalidada" })]);
+    render(<FlujoHerramienta id="comprimir" />);
+    await subirYProcesar(usuario);
+
+    await screen.findByRole("link", { name: textos.flujo.descargar });
+    expect(screen.getByText(textos.avisos["firma-invalidada"])).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(
+      `${textos.flujo.resultadoListo} ${textos.avisos["firma-invalidada"]}`,
+    );
+  });
+
+  it("antes de subir dice qué PDF no admite y lo de las firmas", () => {
+    render(<FlujoHerramienta id="comprimir" />);
+    expect(
+      screen.getByText(textos.opciones.comprimir.antesDeSubir(300)),
+    ).toBeTruthy();
+  });
+
   it("si la subida se rechaza (cola llena), lo explica", async () => {
     const usuario = userEvent.setup();
     vi.stubGlobal(

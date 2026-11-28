@@ -5,6 +5,7 @@ description = "Servidor de Navaja: herramientas de PDF que se ejecutan en el ser
 requires-python = ">=3.13"
 dependencies = [
     "fastapi>=0.162.4",
+    "pikepdf>=10.18.3",
     "uvicorn>=0.54.0",
 ]
 

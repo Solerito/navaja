@@ -72,8 +72,9 @@ class _Gs:
     devuelve el código de salida; si lanza, la excepción sale de `run`."""
 
     def __init__(self) -> None:
+        # Por defecto, un PDF válido de una página, como la entrada de las pruebas.
         self.accion: Callable[[Path, Path], int] = lambda _e, s: (
-            s.write_bytes(b"%PDF-1.7\n%%EOF\n"),
+            s.write_bytes(_pdf_paginas(1)),
             0,
         )[1]
         self.llamadas: list[tuple[list[str], dict[str, Any]]] = []
@@ -182,10 +183,10 @@ def test_una_salida_enorme_se_borra_y_se_devuelve_el_original(
 
 
 def test_un_byte_menos_ya_es_comprimido(
-    gs: _Gs, pdf_de_prueba: CrearPdf, carpeta_trabajo: Path
+    gs: _Gs, pdf_de_prueba: CrearPdf, pdf_en_bytes: Callable[..., bytes], carpeta_trabajo: Path
 ) -> None:
     entrada = pdf_de_prueba(tamano=4096)
-    gs.accion = lambda _e, s: (s.write_bytes(b"%PDF-1.7\n" + b"x" * (4096 - 9 - 1)), 0)[1]
+    gs.accion = lambda _e, s: (s.write_bytes(pdf_en_bytes(4095)), 0)[1]
     resultado = ejecutar_herramienta(comprimir, [entrada], carpeta_trabajo, {})
     assert resultado.aviso is None
     assert resultado.ruta.stat().st_size == 4095
@@ -240,7 +241,7 @@ def test_si_no_se_puede_enlazar_copia_el_original(
     entrada = carpeta_trabajo / "entrada.pdf"
     entrada.write_bytes(_pdf_paginas(1, relleno=b"y" * 200))
     original = entrada.read_bytes()
-    gs.accion = lambda _e, s: (s.write_bytes(b"%PDF-1.7\n" + b"x" * 10_000), 0)[1]
+    gs.accion = lambda _e, s: (s.write_bytes(_pdf_paginas(1, relleno=b"x" * 10_000)), 0)[1]
 
     def sin_enlaces(*_: object, **__: object) -> None:
         raise OSError(18, "Invalid cross-device link")
@@ -256,7 +257,7 @@ def test_si_no_se_puede_enlazar_copia_el_original(
 def test_con_enlace_el_original_es_el_mismo_archivo(gs: _Gs, carpeta_trabajo: Path) -> None:
     entrada = carpeta_trabajo / "entrada.pdf"
     entrada.write_bytes(_pdf_paginas(1, relleno=b"y" * 200))
-    gs.accion = lambda _e, s: (s.write_bytes(b"%PDF-1.7\n" + b"x" * 10_000), 0)[1]
+    gs.accion = lambda _e, s: (s.write_bytes(_pdf_paginas(1, relleno=b"x" * 10_000)), 0)[1]
     resultado = ejecutar_herramienta(comprimir, [entrada], carpeta_trabajo, {})
     assert os.path.samefile(resultado.ruta, entrada)
 
@@ -269,7 +270,7 @@ def test_una_entrada_con_un_nombre_de_salida_no_se_pierde(
     datos = _pdf_paginas(1, relleno=b"y" * 200)
     entrada.write_bytes(datos)
     # gs escribe algo más grande: debe devolverse el original intacto.
-    gs.accion = lambda _e, s: (s.write_bytes(b"%PDF-1.7\n" + b"x" * 10_000), 0)[1]
+    gs.accion = lambda _e, s: (s.write_bytes(_pdf_paginas(1, relleno=b"x" * 10_000)), 0)[1]
     resultado = ejecutar_herramienta(comprimir, [entrada], carpeta_trabajo, {})
     assert resultado.ruta.read_bytes() == datos
     # Ghostscript nunca escribe sobre la entrada.
@@ -288,7 +289,7 @@ def test_una_entrada_con_un_nombre_de_salida_se_comprime_sin_pisarla(
     resultado = ejecutar_herramienta(comprimir, [entrada], carpeta_trabajo, {})
     assert resultado.aviso is None
     assert resultado.nombre_sugerido == "comprimido.pdf"
-    assert resultado.ruta.read_bytes() == b"%PDF-1.7\n%%EOF\n"
+    assert resultado.ruta.read_bytes() == _pdf_paginas(1)
     assert entrada.read_bytes() == datos
 
 
@@ -353,13 +354,17 @@ def test_dos_archivos_no_llegan_a_ghostscript(
 
 @pytest.mark.parametrize(("extra", "pasa"), [(0, True), (1, False)])
 def test_el_tamano_maximo_de_la_ficha_justo_y_un_byte_mas(
-    extra: int, pasa: bool, gs: _Gs, tmp_path: Path, carpeta_trabajo: Path
+    extra: int,
+    pasa: bool,
+    gs: _Gs,
+    pdf_en_bytes: Callable[..., bytes],
+    tmp_path: Path,
+    carpeta_trabajo: Path,
 ) -> None:
     limite = comprimir.ficha.limites.tamano_maximo_bytes
     entrada = tmp_path / "grande.pdf"
-    with entrada.open("wb") as archivo:
-        archivo.write(b"%PDF-1.4\n")
-        archivo.truncate(limite + extra)
+    # Un PDF válido (la validación lo abre con pikepdf) de exactamente ese tamaño.
+    entrada.write_bytes(pdf_en_bytes(limite + extra))
     if pasa:
         ejecutar_herramienta(comprimir, [entrada], carpeta_trabajo, {})
         assert len(gs.llamadas) == 1
@@ -368,17 +373,12 @@ def test_el_tamano_maximo_de_la_ficha_justo_y_un_byte_mas(
         assert gs.llamadas == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Pendiente (tarea 11): no se cuentan las páginas y un PDF de más de 300 llega a gs.",
-)
 def test_un_pdf_con_mas_paginas_que_el_limite_no_llega_a_ghostscript(
     gs: _Gs, tmp_path: Path, carpeta_trabajo: Path
 ) -> None:
     entrada = tmp_path / "largo.pdf"
     entrada.write_bytes(_pdf_paginas(comprimir.ficha.limites.paginas_maximas + 1))
-    with pytest.raises(ErrorHerramienta):
-        ejecutar_herramienta(comprimir, [entrada], carpeta_trabajo, {})
+    assert _codigo(comprimir, entrada, carpeta_trabajo) == "demasiadas-paginas"
     assert gs.llamadas == []
 
 
@@ -416,6 +416,33 @@ _GS_FALSO = r"""
 import json, sys, time
 from pathlib import Path
 
+# Un PDF válido de una página que ocupa exactamente `tamano` bytes (relleno con «r»).
+def pdf_de(tamano):
+    def construir(relleno):
+        objetos = (
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+        )
+        partes = bytearray(b"%PDF-1.4\n%" + b"r" * relleno + b"\n")
+        offsets = []
+        for numero, objeto in enumerate(objetos, start=1):
+            offsets.append(len(partes))
+            partes += b"%d 0 obj\n" % numero + objeto + b"\nendobj\n"
+        inicio = len(partes)
+        partes += b"xref\n0 4\n0000000000 65535 f \n"
+        for offset in offsets:
+            partes += b"%010d 00000 n \n" % offset
+        partes += b"trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % inicio
+        return bytes(partes)
+    # Si `tamano` no llega al mínimo, sale el mínimo (más grande que lo pedido).
+    relleno = max(tamano - len(construir(0)), 0)
+    datos = construir(relleno)
+    while len(datos) > tamano and relleno > 0:
+        relleno -= 1
+        datos = construir(relleno)
+    return datos + b"\n" * (tamano - len(datos))
+
 aqui = Path(__file__).resolve().parent
 conf = json.loads((aqui / "comportamiento.json").read_text(encoding="utf-8"))
 argumentos = sys.argv[1:]
@@ -434,7 +461,7 @@ if modo == "habla":
     print(texto, file=sys.stderr)
     modo = "reduce"
 if modo == "reduce":
-    salida.write_bytes(b"%PDF-1.7\n" + b"r" * (len(datos) // 2))
+    salida.write_bytes(pdf_de(len(datos) // 2))
 elif modo == "crece":
     salida.write_bytes(datos + b"%" + b"c" * len(datos))
 elif modo == "vacio":
@@ -541,12 +568,13 @@ def test_api_comprime_y_la_descarga_es_unica(gs_en_path: _GsEnPath, tmp_path: Pa
         assert vistos[-1]["estado"] == "terminado"
         # En la carpeta solo queda el resultado y el presupuesto cuenta solo eso.
         assert _archivos(tmp_path / "base" / id_trabajo) == ["comprimido.pdf"]
-        assert _gestor(cliente).bytes_apartados == 9 + len(datos) // 2
+        assert _gestor(cliente).bytes_apartados == len(datos) // 2
 
         descarga = cliente.get(f"/api/trabajos/{id_trabajo}/resultado")
         assert descarga.status_code == 200
         assert 'filename="comprimido.pdf"' in descarga.headers["content-disposition"]
-        assert descarga.content == b"%PDF-1.7\n" + b"r" * (len(datos) // 2)
+        assert descarga.content.startswith(b"%PDF-1.4\n%rrr")
+        assert len(descarga.content) == len(datos) // 2
 
         assert cliente.get(f"/api/trabajos/{id_trabajo}/resultado").status_code == 404
         assert cliente.get(f"/api/trabajos/{id_trabajo}").json() == {
@@ -756,23 +784,15 @@ def _pdf_cifrado() -> bytes:
     )
 
 
-@pytest.mark.usefixtures("ghostscript")
-def test_con_gs_un_pdf_protegido_con_contrasena_falla_limpio(tmp_path: Path) -> None:
+def test_un_pdf_protegido_con_contrasena_no_llega_a_ghostscript(
+    gs: _Gs, tmp_path: Path, carpeta_trabajo: Path
+) -> None:
+    # Desde la tarea 11, la validación común lo rechaza antes de lanzar nada.
     entrada = tmp_path / "protegido.pdf"
     entrada.write_bytes(_pdf_cifrado())
-    carpeta = tmp_path / "trabajo"
-    carpeta.mkdir()
-    inicio = time.monotonic()
-    try:
-        resultado = ejecutar_herramienta(comprimir, [entrada], carpeta, {})
-    except ErrorHerramienta as error:
-        assert error.codigo == "desconocido"
-        assert list(carpeta.iterdir()) == []
-    else:
-        # Si Ghostscript lo abre igualmente, lo que devuelva debe ser un PDF dentro.
-        assert resultado.ruta.is_relative_to(carpeta.resolve())
-        assert resultado.ruta.read_bytes().startswith(b"%PDF-")
-    assert time.monotonic() - inicio < modulo.tiempo_maximo_s()
+    assert _codigo(comprimir, entrada, carpeta_trabajo) == "pdf-protegido"
+    assert gs.llamadas == []
+    assert list(carpeta_trabajo.iterdir()) == []
 
 
 @pytest.mark.usefixtures("ghostscript")

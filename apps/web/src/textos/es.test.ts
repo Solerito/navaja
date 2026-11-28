@@ -24,6 +24,17 @@ describe("textos en español", () => {
     }
   });
 
+  it("pdf-protegido dice que también se rechazan los PDF con restricciones", () => {
+    // El servidor rechaza cualquier cifrado, también el que solo pone restricciones y se abre
+    // sin contraseña; el consejo no puede depender de «Imprimir», que puede estar restringido.
+    const restricciones = "con restricciones (de impresión, copia o edición)";
+    expect(textos.errores["pdf-protegido"]).toContain(restricciones);
+    expect(textos.opciones.comprimir.antesDeSubir(300)).toContain(
+      restricciones,
+    );
+    expect(textos.errores["pdf-protegido"]).not.toContain("Imprimir");
+  });
+
   it("no hay ninguna cadena vacía ni con espacios sobrantes", () => {
     const cadenas = recogerHojas(textos).filter(
       ([, valor]) => typeof valor === "string",

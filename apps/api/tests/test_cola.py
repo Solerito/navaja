@@ -7,17 +7,25 @@ estándar con `functools.partial`, o el trabajo de verdad (`ejecutar_trabajo`).
 
 import asyncio
 import json
+import multiprocessing
 import operator
+import os
 import sys
 import time
 from collections.abc import Callable
 from functools import partial
+from multiprocessing.connection import wait
 from pathlib import Path
 
 import pytest
 
 from navaja_api.herramientas.contrato import Resultado
-from navaja_api.trabajos.cola import ColaEnMemoria, ColaLlena, interpretar_respuesta
+from navaja_api.trabajos.cola import (
+    ColaEnMemoria,
+    ColaLlena,
+    interpretar_respuesta,
+    sentinela_del_proceso,
+)
 from navaja_api.trabajos.estados import Trabajo
 from navaja_api.trabajos.proceso import ejecutar_trabajo
 
@@ -517,3 +525,30 @@ def test_en_linux_un_trabajo_que_pide_demasiada_memoria_falla(entorno: _Entorno)
         return trabajo
 
     assert asyncio.run(escenario()).codigo == "desconocido"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="pidfd solo existe en Linux")
+def test_un_hijo_que_cierra_sus_descriptores_no_parece_muerto() -> None:
+    # Como hace `cerrar_descriptores_heredados`: con `spawn`, el hijo cierra también el extremo
+    # de escritura de `proceso.sentinel`, que queda listo aunque el hijo siga vivo. Así acababa
+    # cada trabajo en «desconocido» nada más empezar.
+    contexto = multiprocessing.get_context("spawn")
+    proceso = contexto.Process(
+        target=exec, args=("import os, time\nos.closerange(3, 65536)\ntime.sleep(3)\n",)
+    )
+    proceso.start()
+    sentinela = sentinela_del_proceso(proceso)
+    try:
+        assert sentinela is not None
+        assert sentinela != proceso.sentinel
+        assert wait([proceso.sentinel], 2), "El sentinel de multiprocessing ya no sirve"
+        assert proceso.is_alive()
+        assert not wait([sentinela], 0)
+        proceso.join(10)
+        assert wait([sentinela], 5)
+    finally:
+        if sentinela is not None:
+            os.close(sentinela)
+        proceso.kill()
+        proceso.join(5)
+        proceso.close()
