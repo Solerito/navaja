@@ -37,8 +37,9 @@ Cada herramienta es una carpeta con la misma forma:
 Un registro lista las herramientas activas y una única página genérica (`/herramientas/[id]`) pinta siempre el mismo flujo: subir → opciones → procesar → descargar. Añadir una herramienta es crear una carpeta y apuntarla en el registro. El servidor sigue el mismo patrón en Python.
 
 Lo esencial del contrato:
-- Una herramienta nunca se llama directamente: todo pasa por `ejecutarHerramienta` (web) o `ejecutar_herramienta` (servidor), que valida el número de archivos, el tamaño y la cabecera `%PDF-` antes de ejecutar, y comprueba el resultado después.
-- El servidor, además, abre cada PDF con pikepdf (`seguridad/validacion.py`) dentro del proceso aislado del trabajo, nunca en el de la API, porque es leer un archivo de un desconocido con un parser en C. Rechaza el que no se puede leer (`pdf-danado`), el cifrado de cualquier forma (`pdf-protegido`, también si solo tiene restricciones: ver la [decisión 0007](decisiones/0007-rechazar-cualquier-pdf-cifrado.md)), el que no tiene páginas (`sin-paginas`) y el que pasa del límite de páginas, sumando todos los archivos (`demasiadas-paginas`). Las páginas se cuentan primero con un recorrido propio del árbol que se para en el límite: `len(pdf.pages)` hace una copia por cada referencia repetida, y un árbol con una misma página repetida un millón de veces gastaría unos 2 GB antes de poder rechazarlo. Por lo mismo se abre sin `inherit_page_attributes`. La web aún no cuenta páginas.
+- Una herramienta nunca se llama directamente: todo pasa por `ejecutarHerramienta` (web) o `ejecutar_herramienta` (servidor), que valida el número de archivos, el tamaño (por archivo y, si la ficha lo pone, entre todos) y la cabecera `%PDF-` antes de ejecutar, y comprueba el resultado después. En la web, las páginas las cuenta cada herramienta al leer el PDF (unir, en su motor).
+- El servidor, además, abre cada PDF con pikepdf (`seguridad/validacion.py`) dentro del proceso aislado del trabajo, nunca en el de la API, porque es leer un archivo de un desconocido con un parser en C. Rechaza el que no se puede leer (`pdf-danado`), el cifrado de cualquier forma (`pdf-protegido`, también si solo tiene restricciones: ver la [decisión 0007](decisiones/0007-rechazar-cualquier-pdf-cifrado.md)), el que no tiene páginas (`sin-paginas`) y el que pasa del límite de páginas, sumando todos los archivos (`demasiadas-paginas`). Las páginas se cuentan primero con un recorrido propio del árbol que se para en el límite: `len(pdf.pages)` hace una copia por cada referencia repetida, y un árbol con una misma página repetida un millón de veces gastaría unos 2 GB antes de poder rechazarlo. Por lo mismo se abre sin `inherit_page_attributes`.
+- Una herramienta de navegador puede traer su propia lista de archivos elegidos (`listaArchivos`), por ejemplo con miniaturas y para ordenarlos; si no, el flujo usa la genérica. Sus dependencias pesadas se cargan solo al usarlas, para que no lleguen a todas las páginas.
 - La ficha no lleva textos: el nombre, la descripción y los mensajes de error salen de `textos/es.ts`, para que la interfaz esté en un solo sitio.
 - Los valores de `donde` y los códigos de error son los mismos en los dos lados, en kebab-case, para que la web pueda traducir lo que mande el servidor.
 
@@ -46,7 +47,7 @@ Lo esencial del contrato:
 
 | Herramienta | Dónde | Motor |
 |---|---|---|
-| Unir y reordenar | Navegador | pdf-lib y pdf.js para las miniaturas |
+| Unir y reordenar | Navegador | `@cantoo/pdf-lib` ([decisión 0004](decisiones/0004-unir-con-cantoo-pdf-lib.md)), pdf.js para las miniaturas y dnd-kit para ordenar |
 | Comprimir (3 niveles) | Servidor | Ghostscript |
 | PDF a Markdown, modo Rápido | Servidor | PyMuPDF4LLM |
 | PDF a Markdown, modo Preciso | Servidor y proveedor de IA externo | API gratuita de NVIDIA, página a página; Gemini como reserva |
@@ -56,6 +57,15 @@ Comprimir usa los ajustes de `pdfwrite` que trae Ghostscript, sin retocarlos, po
 `pdfwrite` reescribe el PDF entero, así que una firma digital deja de valer en el comprimido. Si la entrada tenía una firma de verdad (un campo `/Sig` con valor, un `/Perms` con `/DocMDP` o `/UR3`, o el bit AppendOnly de `SigFlags`), el resultado lleva el aviso `firma-invalidada`; un campo de firma vacío no cuenta. Si el formulario pasa de 100.000 campos, se avisa igualmente: mejor un aviso de más que perder una firma sin decirlo. La página de `comprimir` lo dice antes de subir, junto con que no admite PDF protegidos ni de más de 300 páginas.
 
 Fase 2: dividir, extraer y rotar (navegador), marca de agua (navegador), OCR en español (servidor, OCRmyPDF), PDF a Excel/CSV (servidor, pdfplumber o Camelot), PDF a Word (servidor, pdf2docx), proteger o quitar contraseña (navegador si es viable, si no servidor).
+
+## Unir en el navegador
+
+Unir es la primera herramienta de navegador y no sale del equipo del usuario. Por qué `@cantoo/pdf-lib` y qué añade el motor a la biblioteca (comprobar que no falta ninguna página, rehacer los formularios, quitar metadatos, JavaScript y otras acciones que salen del documento, y avisar de las firmas que dejan de valer) está en la [decisión 0004](decisiones/0004-unir-con-cantoo-pdf-lib.md). Cómo encajan las piezas:
+- La unión corre en un Web Worker que se crea para cada unión y se termina al acabar o al cancelar: la página sigue respondiendo y la memoria se libera.
+- Las miniaturas (primera página de cada archivo) las pinta pdf.js en su propio worker, servido desde la web como un archivo más, sin pedir nada a la red. Si una tarda más de 15 segundos, se da por fallida y ese worker se termina: las siguientes usan uno nuevo y no esperan detrás.
+- La lista se ordena con dnd-kit: arrastrando con ratón o con el dedo, con el teclado, o con los botones subir, bajar y quitar. Los movimientos se anuncian al lector de pantalla.
+- La lista con miniaturas, dnd-kit y pdf.js se descargan solo cuando hay archivos elegidos en esta herramienta; `@cantoo/pdf-lib`, solo dentro del worker al unir.
+- Límites, pensados para la memoria de un móvil: de 2 a 20 archivos, 50 MB por archivo, 200 MB y 500 páginas entre todos. El resultado se llama `unido.pdf` y no lleva los metadatos de los originales. Si algún original tenía una firma digital, lleva el aviso `firma-invalidada`.
 
 ## Trabajos en el servidor
 
@@ -186,7 +196,7 @@ La IP real del visitante solo se acepta de la cabecera del proxy de confianza cu
 |---|---|---|
 | Web | Next.js 16, TypeScript estricto, Tailwind 4, shadcn/ui | Vite + React; Astro (poca interactividad) |
 | Calidad web | Biome, Vitest, Playwright | ESLint (TypeScript 7 choca con typescript-eslint) |
-| PDF en navegador | pdf-lib (o `@cantoo/pdf-lib`, se decide con una prueba), pdf.js, dnd-kit | Ghostscript en WebAssembly (descarga grande y lento en móvil) |
+| PDF en navegador | `@cantoo/pdf-lib` ([decisión 0004](decisiones/0004-unir-con-cantoo-pdf-lib.md)), pdf.js, dnd-kit | `pdf-lib` (abandonada, y con los PDF cifrados de propietario devuelve páginas en blanco); Ghostscript en WebAssembly (descarga grande y lento en móvil) |
 | Servidor | Python 3.13, FastAPI, uv, Ruff, pytest | Node (las buenas librerías de conversión de PDF son de Python) |
 | Comprimir | Ghostscript, con pikepdf para validar | Solo qpdf (apenas reduce imágenes) |
 | Markdown Rápido | PyMuPDF4LLM | Docling y Marker en local (pesados y lentos sin GPU) |

@@ -13,8 +13,8 @@ import {
 } from "./cliente-api";
 
 const ID = `${"a".repeat(40)}_-9`;
-// Hoy no hay herramientas de servidor en la web: cualquier id del registro sirve para el cliente.
-const HERRAMIENTA = "ejemplo-navegador";
+// Cualquier id del registro sirve para el cliente; se usa una de servidor.
+const HERRAMIENTA = "comprimir";
 
 function json(cuerpo: unknown, estado = 200): Response {
   return new Response(JSON.stringify(cuerpo), {

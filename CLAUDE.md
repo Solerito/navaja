@@ -65,6 +65,8 @@ CI, en `.github/workflows/ci.yml`: `Web` (`npm run verificar`) y `API` (ruff y p
 - Finales de línea LF en todo el repo (`.gitattributes`).
 - Las herramientas solo se ejecutan con `ejecutarHerramienta` / `ejecutar_herramienta`. En la web, `ejecutarHerramienta` acepta cualquier herramienta y pasa las de servidor a `ejecutarEnServidor` (`lib/cliente-api.ts`), que carga con `import()`. Una herramienta con opciones exporta su componente en `Opciones` (como `comprimir/selector-nivel.tsx`). Los códigos de error, de `donde` y de los avisos van en kebab-case y con los mismos literales en los dos lados.
 - Una herramienta nueva necesita su entrada en `textos.herramientas`; sin ella no compila.
+- El registro llega al navegador y a la página de servidor: las dependencias pesadas de una herramienta solo se alcanzan con `await import()` dentro de `ejecutar` o desde un worker (unir: `@cantoo/pdf-lib` solo la importa el motor, que carga `worker.ts`), nunca desde lo que importa `index.ts`.
+- Una lista propia (`listaArchivos`) se envuelve con `lazy()` en un módulo frontera con `"use client"` (como `unir/lista.ts`). Si el `import()` queda a la vista de la página de servidor, Turbopack mete el componente y sus dependencias en todas las páginas.
 - pytest usa `--import-mode=importlib`: las pruebas no pueden importar `conftest.py`, solo usar sus fixtures.
 - Las pruebas de componentes usan happy-dom con `// @vitest-environment happy-dom` al principio de cada archivo; el resto se ejecuta en `node`.
 - Las páginas dinámicas que salen del registro llevan `ensureStatic = "navigation"`, porque `dynamicParams = false` no es compatible con `cacheComponents`.

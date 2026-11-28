@@ -36,14 +36,24 @@ export const textos = {
     elegir: (varios: boolean) => (varios ? "Elige tus PDF" : "Elige un PDF"),
     arrastrar: (varios: boolean) =>
       varios ? "o arrástralos aquí" : "o arrástralo aquí",
-    limites: (minimo: number, maximo: number, tamano: string) => {
+    /** `total` es el tamaño máximo sumando todos los archivos, si lo hay. */
+    limites: (
+      minimo: number,
+      maximo: number,
+      tamano: string,
+      paginas: number,
+      total?: string,
+    ) => {
       if (maximo === 1) {
-        return `Un PDF de hasta ${tamano}.`;
+        return `Un PDF de hasta ${tamano} y ${paginas} páginas.`;
       }
-      if (minimo === maximo) {
-        return `${maximo} PDF de hasta ${tamano} cada uno.`;
-      }
-      return `De ${minimo} a ${maximo} PDF, de hasta ${tamano} cada uno.`;
+      const cantidad =
+        minimo === maximo ? `${maximo} PDF` : `De ${minimo} a ${maximo} PDF`;
+      const peso =
+        total === undefined
+          ? `de hasta ${tamano} cada uno`
+          : `de hasta ${tamano} cada uno y ${total} en total`;
+      return `${cantidad}, ${peso}, con ${paginas} páginas como mucho entre todos.`;
     },
     tituloLista: "Archivos elegidos",
     /** La posición distingue dos archivos con el mismo nombre; con uno solo sobra. */
@@ -57,16 +67,48 @@ export const textos = {
         ? "Se ha añadido 1 archivo."
         : `Se han añadido ${cantidad} archivos.`,
     quitado: (nombre: string) => `Se ha quitado ${nombre}.`,
+    movido: (nombre: string, posicion: number, total: number) =>
+      `${nombre} está ahora en la posición ${posicion} de ${total}.`,
+    sinMover: (nombre: string, posicion: number, total: number) =>
+      `${nombre} sigue en la posición ${posicion} de ${total}.`,
     tituloRechazos: "Algunos archivos no se han añadido",
     rechazos: {
       noEsPdf: (nombre: string) => `«${nombre}» no es un PDF.`,
       demasiadoGrande: (nombre: string, maximo: string) =>
         `«${nombre}» pesa más de ${maximo}, el máximo por archivo.`,
       ilegible: (nombre: string) => `No se ha podido leer «${nombre}».`,
+      totalDemasiadoGrande: (nombre: string, maximo: string) =>
+        `«${nombre}» no cabe: entre todos, los archivos pasarían de ${maximo}.`,
       demasiados: (maximo: number) =>
         maximo === 1
           ? "Esta herramienta admite un solo archivo; se ha quedado el primero."
           : `Esta herramienta admite como mucho ${maximo} archivos; el resto no se ha añadido.`,
+    },
+  },
+  /** Lista con miniaturas que se ordena arrastrando o con botones. */
+  orden: {
+    titulo: "Orden de los archivos",
+    instrucciones:
+      "Se unen de arriba abajo. Para cambiar el orden, arrastra cada archivo por el asa o usa las flechas.",
+    asa: (nombre: string, posicion: number, total: number) =>
+      `Mover ${nombre} (${posicion} de ${total})`,
+    /** Sustituye a «sortable», el rol en inglés que dnd-kit pone por defecto. */
+    rolAsa: "asa para ordenar",
+    subir: (nombre: string, posicion: number, total: number) =>
+      `Subir ${nombre} (${posicion} de ${total})`,
+    bajar: (nombre: string, posicion: number, total: number) =>
+      `Bajar ${nombre} (${posicion} de ${total})`,
+    /** El lector de pantalla lo lee al llegar al asa. */
+    instruccionesLector:
+      "Para mover el archivo con el teclado, pulsa espacio o intro para cogerlo, muévelo con las flechas arriba y abajo y vuelve a pulsar espacio o intro para soltarlo. Escape cancela el movimiento.",
+    anuncios: {
+      cogido: (nombre: string, posicion: number, total: number) =>
+        `Has cogido ${nombre}, en la posición ${posicion} de ${total}.`,
+      encima: (nombre: string, posicion: number, total: number) =>
+        `${nombre} irá a la posición ${posicion} de ${total}.`,
+      fuera: (nombre: string) => `${nombre} está fuera de la lista.`,
+      cancelado: (nombre: string, posicion: number, total: number) =>
+        `Movimiento cancelado. ${nombre} sigue en la posición ${posicion} de ${total}.`,
     },
   },
   flujo: {
@@ -91,7 +133,7 @@ export const textos = {
     "original-devuelto":
       "No hemos conseguido un archivo más ligero con todas sus páginas, así que te devolvemos el original sin cambios.",
     "firma-invalidada":
-      "Tu PDF tenía una firma digital y en el archivo comprimido ya no es válida. Si necesitas la firma, usa el original.",
+      "Un PDF de los que has elegido tenía una firma digital y en el resultado ya no es válida. Si necesitas la firma, usa el original.",
   } satisfies Record<Aviso, string>,
   /** Unidades de tamaño; reciben la cifra ya formateada en español. */
   tamanos: {
@@ -110,19 +152,24 @@ export const textos = {
   },
   /** Nombre y descripción de cada herramienta, por su id. */
   herramientas: {
+    unir: {
+      nombre: "Unir PDF",
+      descripcion:
+        "Junta varios PDF en uno solo, en el orden que elijas. Arrastra o usa las flechas para ordenarlos.",
+    },
     comprimir: {
       nombre: "Comprimir PDF",
       descripcion:
         "Reduce lo que pesa un PDF bajando la resolución de sus imágenes. Elige entre tres niveles.",
     },
-    "ejemplo-navegador": {
-      nombre: "Ejemplo en el navegador",
-      descripcion:
-        "Devuelve el mismo PDF que recibe. Sirve para probar el flujo.",
-    },
   },
   /** Opciones propias de cada herramienta. */
   opciones: {
+    unir: {
+      /** Lo que conviene saber antes de unir. */
+      antesDeUnir:
+        "Si alguno de los PDF tiene una firma digital, en el unido deja de ser válida.",
+    },
     comprimir: {
       titulo: "Nivel de compresión",
       /** Lo que conviene saber antes de subir; `paginas` es el máximo de la ficha. */
@@ -155,6 +202,8 @@ export const textos = {
     "no-es-pdf": "Uno de los archivos no es un PDF.",
     "demasiado-grande":
       "Uno de los archivos supera el tamaño máximo permitido.",
+    "total-demasiado-grande":
+      "Entre todos, los archivos pesan más de lo que admite esta herramienta.",
     "demasiadas-paginas":
       "Entre todos los archivos hay más páginas de las que admite esta herramienta.",
     "pdf-protegido":

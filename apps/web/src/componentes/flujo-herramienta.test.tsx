@@ -16,7 +16,7 @@ import type {
   HerramientaServidor,
   Resultado,
 } from "@/herramientas/contrato";
-import { ejemploNavegador } from "@/herramientas/ejemplo-navegador";
+import { herramientaDePrueba as ejemploNavegador } from "@/herramientas/pruebas/herramienta-de-prueba";
 import { crearPdfDePrueba } from "@/herramientas/pruebas/pdf-de-prueba";
 import { textos } from "@/textos/es";
 import { Flujo, FlujoHerramienta } from "./flujo-herramienta";
@@ -55,10 +55,17 @@ function ejecutableDisfrazado(nombre = "virus.pdf"): File {
   });
 }
 
+describe("FlujoHerramienta", () => {
+  it("busca la herramienta en el registro por su id", () => {
+    render(<FlujoHerramienta id="unir" />);
+    expect(screen.getByLabelText(/^Elige/)).toBeTruthy();
+  });
+});
+
 describe("zona de subida y lista de archivos", () => {
   it("añade el archivo elegido con el selector y muestra su tamaño", async () => {
     const usuario = userEvent.setup();
-    render(<FlujoHerramienta id="ejemplo-navegador" />);
+    render(<Flujo herramienta={ejemploNavegador} />);
 
     await usuario.upload(
       campoDeArchivos(),
@@ -91,7 +98,7 @@ describe("zona de subida y lista de archivos", () => {
 
   it("rechaza un archivo que no es PDF y dice cuál", async () => {
     const usuario = userEvent.setup();
-    render(<FlujoHerramienta id="ejemplo-navegador" />);
+    render(<Flujo herramienta={ejemploNavegador} />);
 
     await usuario.upload(campoDeArchivos(), ejecutableDisfrazado());
 
@@ -134,6 +141,37 @@ describe("zona de subida y lista de archivos", () => {
     );
   });
 
+  it("con tope total, no añade el archivo que no cabe y dice cuál", async () => {
+    const conTope: HerramientaNavegador<Record<string, never>> = {
+      ...deTres,
+      ficha: {
+        ...deTres.ficha,
+        limites: {
+          ...deTres.ficha.limites,
+          tamanoTotalMaximoBytes: 1500,
+        },
+      },
+    };
+    render(<Flujo herramienta={conTope} />);
+
+    fireEvent.drop(zonaDeSoltar(), {
+      dataTransfer: {
+        files: [
+          crearPdfDePrueba({ nombre: "uno.pdf", tamano: 800 }),
+          crearPdfDePrueba({ nombre: "grande.pdf", tamano: 800 }),
+          crearPdfDePrueba({ nombre: "pequeno.pdf", tamano: 500 }),
+        ],
+      },
+    });
+
+    expect(await screen.findByText("uno.pdf")).toBeTruthy();
+    expect(screen.getByText("pequeno.pdf")).toBeTruthy();
+    expect(screen.queryByText("grande.pdf")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain(
+      textos.subida.rechazos.totalDemasiadoGrande("grande.pdf", "1,5\u00a0KB"),
+    );
+  });
+
   it("no pasa del máximo de archivos y avisa", async () => {
     render(<Flujo herramienta={deTres} />);
 
@@ -154,7 +192,7 @@ describe("zona de subida y lista de archivos", () => {
 
   it("con un solo archivo permitido, elegir otro sustituye al anterior", async () => {
     const usuario = userEvent.setup();
-    render(<FlujoHerramienta id="ejemplo-navegador" />);
+    render(<Flujo herramienta={ejemploNavegador} />);
 
     await usuario.upload(
       campoDeArchivos(),
@@ -172,7 +210,7 @@ describe("zona de subida y lista de archivos", () => {
 
   it("un archivo rechazado no quita el que ya estaba elegido", async () => {
     const usuario = userEvent.setup();
-    render(<FlujoHerramienta id="ejemplo-navegador" />);
+    render(<Flujo herramienta={ejemploNavegador} />);
 
     await usuario.upload(
       campoDeArchivos(),
@@ -229,7 +267,7 @@ describe("flujo de una herramienta", () => {
       vi.spyOn(XMLHttpRequest.prototype, "open"),
       vi.spyOn(navigator, "sendBeacon"),
     ];
-    render(<FlujoHerramienta id="ejemplo-navegador" />);
+    render(<Flujo herramienta={ejemploNavegador} />);
 
     await usuario.upload(
       campoDeArchivos(),
@@ -523,7 +561,7 @@ describe("flujo: accesibilidad", () => {
 
   it("el mismo aviso dos veces seguidas se vuelve a anunciar (nodo nuevo)", async () => {
     const usuario = userEvent.setup();
-    render(<FlujoHerramienta id="ejemplo-navegador" />);
+    render(<Flujo herramienta={ejemploNavegador} />);
 
     await usuario.upload(
       campoDeArchivos(),
@@ -545,7 +583,7 @@ describe("flujo: accesibilidad", () => {
 
   it("el mismo rechazo dos veces seguidas se vuelve a anunciar (nodo nuevo)", async () => {
     const usuario = userEvent.setup();
-    render(<FlujoHerramienta id="ejemplo-navegador" />);
+    render(<Flujo herramienta={ejemploNavegador} />);
 
     await usuario.upload(campoDeArchivos(), ejecutableDisfrazado());
     await waitFor(() =>
@@ -563,7 +601,7 @@ describe("flujo: accesibilidad", () => {
   });
 
   it("la región de alerta sigue en el árbol aunque esté vacía", () => {
-    render(<FlujoHerramienta id="ejemplo-navegador" />);
+    render(<Flujo herramienta={ejemploNavegador} />);
     const alerta = screen.getByRole("alert");
     expect(alerta.textContent).toBe("");
     expect(alerta.className.split(/\s+/)).not.toContain("empty:hidden");

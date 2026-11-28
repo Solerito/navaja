@@ -252,6 +252,33 @@ describe("ejecutarHerramienta", () => {
     });
   });
 
+  it("con tope total, los archivos que juntos pasan de él fallan sin ejecutar", async () => {
+    let ejecutada = false;
+    const herramienta: HerramientaNavegador<null> = {
+      ficha: {
+        ...fichaBase,
+        donde: "navegador",
+        entrada: { minimoArchivos: 1, maximoArchivos: 3 },
+        limites: {
+          tamanoMaximoBytes: 1024,
+          tamanoTotalMaximoBytes: 1500,
+          paginasMaximas: 1,
+        },
+      },
+      opcionesPorDefecto: null,
+      ejecutar: () => {
+        ejecutada = true;
+        return Promise.reject(new Error("no debería ejecutarse"));
+      },
+    };
+    const pdf = () => crearPdfDePrueba({ tamano: 800 });
+    await esperarError(
+      ejecutarHerramienta(herramienta, [pdf(), pdf()], null),
+      "total-demasiado-grande",
+    );
+    expect(ejecutada).toBe(false);
+  });
+
   it("valida la entrada antes de ejecutar", async () => {
     let ejecutada = false;
     const herramienta: HerramientaNavegador<null> = {
@@ -275,6 +302,8 @@ describe("ejecutarHerramienta", () => {
       "demasiados-archivos",
       "no-es-pdf",
       "demasiado-grande",
+      "total-demasiado-grande",
+      "demasiadas-paginas",
       "cancelado",
       "desconocido",
     ];

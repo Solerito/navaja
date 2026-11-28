@@ -15,7 +15,7 @@ import {
  */
 
 const ID = `${"b".repeat(40)}_-1`;
-const HERRAMIENTA = "ejemplo-navegador";
+const HERRAMIENTA = "comprimir";
 
 function json(cuerpo: unknown, estado = 200): Response {
   return new Response(JSON.stringify(cuerpo), {
