@@ -131,7 +131,9 @@ export const textos = {
   /** Lo que se explica junto a un resultado correcto, por su código. */
   avisos: {
     "original-devuelto":
-      "El resultado pesaba lo mismo o más que tu archivo, así que te devolvemos el original sin cambios.",
+      "No hemos conseguido un archivo más ligero con todas sus páginas, así que te devolvemos el original sin cambios.",
+    "firma-invalidada":
+      "Tu PDF tenía una firma digital y en el archivo comprimido ya no es válida. Si necesitas la firma, usa el original.",
   } satisfies Record<Aviso, string>,
   /** Unidades de tamaño; reciben la cifra ya formateada en español. */
   tamanos: {
@@ -165,6 +167,9 @@ export const textos = {
   opciones: {
     comprimir: {
       titulo: "Nivel de compresión",
+      /** Lo que conviene saber antes de subir; `paginas` es el máximo de la ficha. */
+      antesDeSubir: (paginas: number) =>
+        `No admite PDF protegidos con contraseña o con restricciones (de impresión, copia o edición) ni de más de ${paginas} páginas. Si tu PDF tiene una firma digital, en el comprimido deja de ser válida.`,
       niveles: {
         baja: {
           nombre: "Baja",
@@ -196,6 +201,11 @@ export const textos = {
       "Entre todos, los archivos pesan más de lo que admite esta herramienta.",
     "demasiadas-paginas":
       "Entre todos los archivos hay más páginas de las que admite esta herramienta.",
+    "pdf-protegido":
+      "Uno de los PDF está protegido con contraseña o con restricciones (de impresión, copia o edición). Quítale la protección con el programa con el que se protegió, o pide una copia sin ella a quien te lo envió, y vuelve a intentarlo.",
+    "pdf-danado":
+      "Uno de los archivos está dañado o no es un PDF válido. Prueba a abrirlo y guardarlo de nuevo como PDF.",
+    "sin-paginas": "Los archivos elegidos no tienen ninguna página.",
     "opciones-no-validas":
       "Las opciones elegidas no son válidas para esta herramienta.",
     cancelado: "Se ha cancelado el proceso.",

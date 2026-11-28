@@ -37,7 +37,8 @@ Cada herramienta es una carpeta con la misma forma:
 Un registro lista las herramientas activas y una única página genérica (`/herramientas/[id]`) pinta siempre el mismo flujo: subir → opciones → procesar → descargar. Añadir una herramienta es crear una carpeta y apuntarla en el registro. El servidor sigue el mismo patrón en Python.
 
 Lo esencial del contrato:
-- Una herramienta nunca se llama directamente: todo pasa por `ejecutarHerramienta` (web) o `ejecutar_herramienta` (servidor), que valida el número de archivos, el tamaño (por archivo y, si la ficha lo pone, entre todos) y la cabecera `%PDF-` antes de ejecutar, y comprueba el resultado después. Las páginas las cuenta cada herramienta al leer el PDF.
+- Una herramienta nunca se llama directamente: todo pasa por `ejecutarHerramienta` (web) o `ejecutar_herramienta` (servidor), que valida el número de archivos, el tamaño (por archivo y, si la ficha lo pone, entre todos) y la cabecera `%PDF-` antes de ejecutar, y comprueba el resultado después. En la web, las páginas las cuenta cada herramienta al leer el PDF (unir, en su motor).
+- El servidor, además, abre cada PDF con pikepdf (`seguridad/validacion.py`) dentro del proceso aislado del trabajo, nunca en el de la API, porque es leer un archivo de un desconocido con un parser en C. Rechaza el que no se puede leer (`pdf-danado`), el cifrado de cualquier forma (`pdf-protegido`, también si solo tiene restricciones: ver la [decisión 0007](decisiones/0007-rechazar-cualquier-pdf-cifrado.md)), el que no tiene páginas (`sin-paginas`) y el que pasa del límite de páginas, sumando todos los archivos (`demasiadas-paginas`). Las páginas se cuentan primero con un recorrido propio del árbol que se para en el límite: `len(pdf.pages)` hace una copia por cada referencia repetida, y un árbol con una misma página repetida un millón de veces gastaría unos 2 GB antes de poder rechazarlo. Por lo mismo se abre sin `inherit_page_attributes`.
 - Una herramienta de navegador puede traer su propia lista de archivos elegidos (`listaArchivos`), por ejemplo con miniaturas y para ordenarlos; si no, el flujo usa la genérica. Sus dependencias pesadas se cargan solo al usarlas, para que no lleguen a todas las páginas.
 - La ficha no lleva textos: el nombre, la descripción y los mensajes de error salen de `textos/es.ts`, para que la interfaz esté en un solo sitio.
 - Los valores de `donde` y los códigos de error son los mismos en los dos lados, en kebab-case, para que la web pueda traducir lo que mande el servidor.
@@ -51,7 +52,9 @@ Lo esencial del contrato:
 | PDF a Markdown, modo Rápido | Servidor | PyMuPDF4LLM |
 | PDF a Markdown, modo Preciso | Servidor y proveedor de IA externo | API gratuita de NVIDIA, página a página; Gemini como reserva |
 
-Comprimir usa los ajustes de `pdfwrite` que trae Ghostscript, sin retocarlos, porque están probados en muchos PDF y se explican en una línea: `baja` es `/printer` (reduce las imágenes de más resolución a unos 300 ppp), `media` es `/ebook` (a unos 150 ppp; el nivel por defecto) y `alta` es `/screen` (a unos 72 ppp). Ghostscript va siempre con `-dSAFER`, `-dBATCH`, `-dNOPAUSE` y `-dQUIET`, por `subprocess` con una lista de argumentos, sin entrada, con la salida a `/dev/null`, con un entorno sin `GS_OPTIONS` y un tiempo máximo. Si lo comprimido pesa igual o más que el original, o no cabe en el tope de tamaño de archivo del trabajo (el kernel mata a Ghostscript con SIGXFSZ), se devuelve el original (`original.pdf`) con el aviso `original-devuelto`; si no, `comprimido.pdf`. Ghostscript nunca escribe sobre la entrada, aunque esta se llame como una salida.
+Comprimir usa los ajustes de `pdfwrite` que trae Ghostscript, sin retocarlos, porque están probados en muchos PDF y se explican en una línea: `baja` es `/printer` (reduce las imágenes de más resolución a unos 300 ppp), `media` es `/ebook` (a unos 150 ppp; el nivel por defecto) y `alta` es `/screen` (a unos 72 ppp). Ghostscript va siempre con `-dSAFER`, `-dBATCH`, `-dNOPAUSE` y `-dQUIET`, por `subprocess` con una lista de argumentos, sin entrada, con la salida a `/dev/null`, con un entorno sin `GS_OPTIONS` y un tiempo máximo. Si lo comprimido pesa igual o más que el original, o no cabe en el tope de tamaño de archivo del trabajo (el kernel mata a Ghostscript con SIGXFSZ), se devuelve el original (`original.pdf`) con el aviso `original-devuelto`; si no, `comprimido.pdf`. También se devuelve el original si pikepdf no puede abrir lo comprimido o no tiene las mismas páginas que la entrada: Ghostscript repara como puede los PDF rotos y podría dejarse páginas por el camino. Ghostscript nunca escribe sobre la entrada, aunque esta se llame como una salida.
+
+`pdfwrite` reescribe el PDF entero, así que una firma digital deja de valer en el comprimido. Si la entrada tenía una firma de verdad (un campo `/Sig` con valor, un `/Perms` con `/DocMDP` o `/UR3`, o el bit AppendOnly de `SigFlags`), el resultado lleva el aviso `firma-invalidada`; un campo de firma vacío no cuenta. Si el formulario pasa de 100.000 campos, se avisa igualmente: mejor un aviso de más que perder una firma sin decirlo. La página de `comprimir` lo dice antes de subir, junto con que no admite PDF protegidos ni de más de 300 páginas.
 
 Fase 2: dividir, extraer y rotar (navegador), marca de agua (navegador), OCR en español (servidor, OCRmyPDF), PDF a Excel/CSV (servidor, pdfplumber o Camelot), PDF a Word (servidor, pdf2docx), proteger o quitar contraseña (navegador si es viable, si no servidor).
 
@@ -81,7 +84,7 @@ Un trabajo es un PDF subido que procesa una herramienta de servidor. Todo vive e
 - La descarga es única: en cuanto se pide, el trabajo deja de existir para cualquier otra petición, y su carpeta se borra al acabar la respuesta, también si se corta a medias. No admite descargas por trozos (`Range`), que gastarían la única descarga.
 - Todas las respuestas llevan `Cache-Control: no-store`, y la descarga, `X-Content-Type-Options: nosniff`.
 - La web habla con estas rutas desde `apps/web/src/lib/cliente-api.ts`, que no acepta ningún estado, `donde`, código o aviso que no conozca. La interfaz ejecuta toda herramienta con `ejecutarHerramienta`, que pasa las de servidor a `ejecutarEnServidor` (cargado con `import()`): valida la entrada igual, crea el trabajo, pregunta por el estado cada segundo (dice si está subiendo, en cola, procesándose o descargando) y descarga el resultado al terminar. Al salir de la página (o al ocultarla Next con `<Activity>`) deja de preguntar.
-- Un trabajo terminado puede llevar un `aviso` en su estado, para que la web lo explique junto al resultado. Hoy solo hay uno, `original-devuelto`: el resultado no mejoraba el archivo y se devuelve el original sin cambios (lo usa `comprimir` cuando lo comprimido pesa igual o más). Los avisos son los mismos literales en los dos lados (`Aviso` en `tipos.py` y `tipos.ts`).
+- Un trabajo terminado puede llevar un `aviso` en su estado, para que la web lo explique junto al resultado. Hay dos, los dos de `comprimir`: `original-devuelto` (el resultado no mejoraba el archivo, porque pesaba igual o más o le faltaban páginas, y se devuelve el original sin cambios) y `firma-invalidada` (la entrada tenía una firma digital y en el resultado ya no vale). Los avisos son los mismos literales en los dos lados (`Aviso` en `tipos.py` y `tipos.ts`).
 
 Los errores son siempre `{"codigo": "..."}` en kebab-case, nunca rutas, nombres ni mensajes de excepciones:
 
@@ -100,7 +103,7 @@ Los errores son siempre `{"codigo": "..."}` en kebab-case, nunca rutas, nombres 
 | `ruta-no-encontrada`, `metodo-no-admitido` | 404, 405 | Ruta o método que no existen bajo `/api`. |
 | `desconocido` | 500, o en el estado | Cualquier otro fallo. |
 
-Los demás códigos de la herramienta (`no-es-pdf`, `demasiados-archivos`…) llegan en el estado de un trabajo con `error`.
+Los demás códigos de la herramienta llegan en el estado de un trabajo con `error`: `no-es-pdf`, `demasiados-archivos` y los de la validación con pikepdf (`pdf-danado`, `pdf-protegido`, `sin-paginas` y `demasiadas-paginas`, explicados en «Herramientas como módulos»).
 
 ### El proceso de cada trabajo
 
@@ -117,7 +120,7 @@ Los demás códigos de la herramienta (`no-es-pdf`, `demasiados-archivos`…) ll
 - Justo antes de ejecutar la herramienta, se aísla de los demás trabajos y del servidor, con los que comparte usuario (`seguridad/aislamiento.py`, con `ctypes` y sin dependencias; los motivos y lo descartado, en la [decisión 0006](decisiones/0006-aislar-los-trabajos-con-landlock-y-seccomp.md)). Todo se hereda en los programas que lance:
   - Landlock: solo lee y escribe en su carpeta (sin ejecutar lo que escriba ahí) y solo lee y ejecuta Python, el paquete y las rutas del sistema que necesitan las herramientas (`/usr`, el cargador de bibliotecas, fuentes y configuración de Ghostscript, `/dev/null`). Nada de `/proc`, donde se verían las órdenes de otros trabajos con la ruta de su carpeta. Con ABI 4 o superior, tampoco se conecta ni escucha por TCP; con ABI 6, ni manda señales ni se conecta a sockets abstractos fuera de su trabajo.
   - seccomp (con EPERM): `setsid` y `setpgid`, así que nada sale de su grupo de procesos y `killpg` lo alcanza todo, aunque el propio proceso haya muerto; `inotify` y `fanotify`, con los que vería crearse las carpetas de los demás trabajos y conocería sus id (la llave de cada resultado); `socket` y `socketpair`, porque Landlock solo limita TCP y quedarían UDP y los sockets UNIX con ruta; e `io_uring_setup`, que permitiría crear sockets sin pasar por `socket`. Ni Python ni Ghostscript necesitan nada de eso en un trabajo. Los números de cada llamada están comprobados con las tablas del kernel para x86_64 y aarch64; en otra arquitectura no hay filtro y la API lo avisa al arrancar.
-  - Landlock y seccomp solo encierran al hilo que los pone (y lo que lance después): si el proceso tuviera más de un hilo, el trabajo falla.
+  - Landlock y seccomp solo encierran al hilo que los pone (y lo que lance después): si el proceso tuviera más de un hilo, el trabajo falla. Se cuentan los hilos de Python y también los del sistema (`/proc/self/task`, antes de que Landlock cierre `/proc`), porque una biblioteca nativa como las de pikepdf podría arrancar hilos que Python no ve. pikepdf se carga antes de aislarse.
   - `PR_SET_CHILD_SUBREAPER`: los descendientes huérfanos cuelgan de él. Tras responder, el proceso espera a que el servidor lo mate, y el servidor mata antes a todos sus descendientes (los busca en `/proc`).
   - Si algo de esto falla, el trabajo falla: mejor que correr sin aislar.
 - Sin Landlock en el kernel, la API no arranca, salvo con `NAVAJA_PERMITIR_SIN_LANDLOCK=1`: entonces lo avisa una vez al arrancar y los trabajos corren sin Landlock. Al arrancar registra siempre la ABI de Landlock en una línea fija y avisa de lo que falta: sin red con ABI menor que 4 y sin señales (un trabajo podría mandarlas al servidor) con ABI menor que 6. Tampoco arranca si la carpeta de trabajos cae dentro de una ruta que los trabajos pueden leer: cada uno leería las carpetas de los demás.
@@ -138,7 +141,7 @@ Los demás códigos de la herramienta (`no-es-pdf`, `demasiados-archivos`…) ll
 
 ### Qué se registra
 
-- Una línea por cada trabajo terminado y por cada subida rechazada por tamaño, tiempo o cola llena: herramienta, tamaño, páginas, duración y resultado. Las páginas salen como `-` hasta que se cuenten (tarea 11).
+- Una línea por cada trabajo terminado y por cada subida rechazada por tamaño, tiempo o cola llena: herramienta, tamaño, páginas, duración y resultado. Las páginas salen aún como `-`: se cuentan en el proceso del trabajo, que no se las devuelve al servidor (pendiente en `docs/tareas.md`).
 - Nunca el id del trabajo, el nombre del archivo, su contenido ni las opciones.
 - Una excepción sin controlar se registra con un mensaje fijo, sin su texto ni su traza, que podrían llevar la ruta del trabajo y con ella su id.
 - La imagen arranca uvicorn sin registro de acceso, porque la ruta lleva el id. Caddy no tiene registro de acceso y solo escribe errores.
@@ -178,7 +181,8 @@ Los de la API se leen de variables de entorno al arrancar (`apps/api/src/navaja_
 | Caducidad desde la subida | 870 s; con la limpieza cada 30 s, todo se borra como mucho a los 15 minutos | `NAVAJA_CADUCIDAD_S` |
 | Arrancar sin Landlock (solo Linux) | No: la API no arranca | `NAVAJA_PERMITIR_SIN_LANDLOCK=1` |
 | Tiempo de Ghostscript en `comprimir` | Lo que le queda al trabajo menos 10 s (o la mitad, si queda poco) | sale de `NAVAJA_TIEMPO_MAXIMO_S` |
-| Páginas: comprimir / Markdown Rápido / Preciso | 300 / 300 / 30 | — (tarea 11 y siguientes) |
+| Páginas de un trabajo, sumando todos sus archivos: comprimir / Markdown Rápido / Preciso | 300 / 300 / 30 | fijo en la ficha de cada herramienta (comprimir); Markdown, aún sin programar |
+| Campos del formulario que se recorren buscando una firma en `comprimir` | 100.000; si hay más, se avisa de la firma | fijo |
 | Trabajos por IP | 10 cada 10 minutos, 40 al día | — (tarea 18) |
 | Cupo global del modo Preciso | 300 páginas al día | — (tarea 17) |
 

@@ -514,7 +514,7 @@ def test_un_id_casi_igual_al_de_un_trabajo_no_lo_encuentra(cliente: TestClient, 
 @pytest.mark.parametrize(
     ("cuerpo", "esperado"),
     [
-        (b"%PDF-", "terminado"),
+        (b"%PDF-", "pdf-danado"),
         (b" %PDF-1.4\n", "no-es-pdf"),
         (b"\x00%PDF-1.4\n", "no-es-pdf"),
         (b"%pdf-1.4\n", "no-es-pdf"),
@@ -532,10 +532,13 @@ def test_la_cabecera_pdf_se_exige_en_el_byte_cero(
     assert (estado["codigo"] or estado["estado"]) == esperado
 
 
-def test_un_pdf_truncado_hoy_se_acepta(cliente: TestClient, pdf: bytes) -> None:
-    """Sin contar páginas (tarea 11) solo se mira la cabecera: un PDF cortado pasa."""
+def test_un_pdf_truncado_que_no_se_puede_reparar_es_pdf_danado(
+    cliente: TestClient, pdf: bytes
+) -> None:
+    """Cortado por la mitad, al PDF de las pruebas (relleno al principio) solo le queda la
+    cabecera y el comentario: qpdf no encuentra nada que reparar."""
     respuesta = cliente.post(URL, content=pdf[: len(pdf) // 2], headers=PDF)
-    assert _esperar_fin(cliente, respuesta.json()["id"])["estado"] == "terminado"
+    assert _esperar_fin(cliente, respuesta.json()["id"])["codigo"] == "pdf-danado"
 
 
 @pytest.mark.parametrize(

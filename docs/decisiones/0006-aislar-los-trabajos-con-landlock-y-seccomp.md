@@ -1,6 +1,6 @@
 # 0006. Aislar cada trabajo con Landlock, seccomp y subreaper
 
-Estado: propuesta en la tarea 10 (pull request en revisión).
+Estado: aceptada en la tarea 10 (pull request #6).
 
 ## Contexto
 

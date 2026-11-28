@@ -391,6 +391,29 @@ def test_el_proceso_del_trabajo_cierra_los_descriptores_heredados() -> None:
     assert salida.stdout.strip() == "True"
 
 
+def test_cerrar_descriptores_nunca_pide_un_rango_vacio(monkeypatch: pytest.MonkeyPatch) -> None:
+    """En Linux, `os.closerange(0, 0)` acaba en `close_range(0, -1)`, que lo cierra todo (también
+    la tubería de respuesta). Corre en cualquier sistema: `os.closerange` es de mentira."""
+    from multiprocessing import resource_tracker
+
+    from navaja_api.trabajos.proceso import cerrar_descriptores_heredados
+
+    rangos: list[tuple[int, int]] = []
+    monkeypatch.setattr(os, "name", "posix")
+    monkeypatch.setattr(os, "sysconf", lambda _nombre: 64, raising=False)
+    monkeypatch.setattr(os, "closerange", lambda bajo, alto: rangos.append((bajo, alto)))
+    for flujo in ("stdin", "stdout", "stderr"):
+        monkeypatch.setattr(sys, flujo, None)
+    # Lo restaura monkeypatch: la función lo pone a None.
+    monkeypatch.setattr(resource_tracker._resource_tracker, "_fd", None, raising=False)
+
+    cerrar_descriptores_heredados(7)
+
+    assert all(bajo < alto for bajo, alto in rangos)
+    cerrados = {fd for bajo, alto in rangos for fd in range(bajo, alto)}
+    assert cerrados == set(range(64)) - {0, 1, 2, 7}
+
+
 @solo_linux
 def test_descendientes_de_un_proceso_sin_hijos_esta_vacio() -> None:
     proceso = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
@@ -422,6 +445,28 @@ def test_con_otro_hilo_vivo_no_aisla(monkeypatch: pytest.MonkeyPatch) -> None:
     finally:
         parar.set()
         otro.join()
+
+
+@solo_linux
+def test_con_un_hilo_que_python_no_ve_no_aisla() -> None:
+    # Un hilo de `_thread` no cuenta en `threading.active_count()`, como uno que arranque una
+    # biblioteca nativa: se ve en /proc/self/task. En otro proceso, para no aislar las pruebas.
+    codigo = (
+        "import _thread, threading\n"
+        "from navaja_api.seguridad import aislamiento\n"
+        "cerrojo = _thread.allocate_lock()\n"
+        "cerrojo.acquire()\n"
+        "_thread.start_new_thread(cerrojo.acquire, ())\n"
+        "assert threading.active_count() == 1\n"
+        "try:\n"
+        "    aislamiento.aislar_proceso('.', exigir_landlock=False)\n"
+        "except RuntimeError as error:\n"
+        "    print(error)\n"
+    )
+    salida = subprocess.run(
+        [sys.executable, "-c", codigo], capture_output=True, text=True, check=True, timeout=60
+    )
+    assert "un solo hilo" in salida.stdout
 
 
 # --- Filtro de seccomp, sin kernel: se interpreta aquí ------------------------------------------

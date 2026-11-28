@@ -16,7 +16,17 @@ export type CodigoError =
   | "no-es-pdf"
   | "demasiado-grande"
   | "total-demasiado-grande"
+  /** Entre todos los archivos hay más páginas de las que admite la herramienta. */
   | "demasiadas-paginas"
+  /**
+   * Está cifrado. En el servidor, de cualquier forma: también solo con contraseña
+   * de propietario (restricciones de impresión o copia), que al reescribirlo se perderían.
+   */
+  | "pdf-protegido"
+  /** Dañado, o no es un PDF aunque empiece por `%PDF-`. */
+  | "pdf-danado"
+  /** Ninguno de los archivos tiene páginas. */
+  | "sin-paginas"
   | "opciones-no-validas"
   | "cancelado"
   | "desconocido"
@@ -28,10 +38,13 @@ export type CodigoError =
 
 /**
  * Avisos que acompañan a un resultado correcto. Cada uno tiene su texto en `es.ts`.
- * Mismos literales que `Aviso` en `apps/api`. «original-devuelto»: el resultado no
- * mejoraba el archivo y se devuelve el original sin cambios.
+ * Mismos literales que `Aviso` en `apps/api`:
+ * - «original-devuelto»: el resultado no mejoraba el archivo (pesaba lo mismo o más,
+ *   o se dejaba páginas) y se devuelve el original sin cambios.
+ * - «firma-invalidada»: el archivo tenía una firma digital y el resultado es un PDF
+ *   reescrito, en el que la firma ya no vale.
  */
-export type Aviso = "original-devuelto";
+export type Aviso = "original-devuelto" | "firma-invalidada";
 
 /** En qué punto va un trabajo del servidor, para explicarlo mientras se espera. */
 export type EtapaServidor =

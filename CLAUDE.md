@@ -11,8 +11,9 @@ El diseño y sus motivos están en `docs/arquitectura.md`; las tareas, en `docs/
 - Cada herramienta es una carpeta que cumple un contrato común y se apunta en un registro. Añadir o quitar una no toca las demás.
 
 ## Reglas de trabajo
-- Ramas: una por tarea, `tarea/NN-nombre`. El coordinador (la sesión principal de Claude) hace los commits, sube la rama y abre el pull request contra `main`. Los subagentes no hacen commit ni push.
-- `main` solo cambia fusionando un pull request, y lo fusiona Unai. Nunca se hace push directo a `main` ni push forzado.
+- Ramas: una por tarea, `tarea/NN-nombre`. El coordinador (la sesión principal de Claude) hace los commits, sube la rama, abre el pull request contra `main` y, con todos los checks de la CI en verde, lo fusiona (`gh pr merge --merge`) y borra la rama en GitHub. También atiende y fusiona los de Dependabot. Los subagentes no hacen commit ni push.
+- `main` solo cambia fusionando un pull request. Nunca se hace push directo a `main` ni push forzado: una rama ya subida que choca con `main` se pone al día con un merge de `main`, no con rebase.
+- Al terminar cada tarea (fusionada), el coordinador para y no empieza la siguiente: Unai limpia la conversación entre tareas.
 - Cada pull request explica qué se ha hecho, cómo probarlo a mano y qué queda abierto.
 - Una dependencia que no esté en el plan no se añade sin preguntarle a Unai.
 - Nada que toque el homelab o secretos sin que Unai lo lance o lo apruebe.
@@ -34,7 +35,7 @@ En el README, la web y cualquier archivo del repo no aparecen datos personales d
 Están en `.claude/skills/` y se instalaron tras leer todos sus archivos y consultar las auditorías de skills.sh. Antes de instalar otra, se repite esa revisión completa: fuente y auditorías, lectura de todos los archivos sin ejecutar nada, y descarte ante cualquier señal rara. `skills-lock.json` guarda de dónde viene cada una.
 
 ## Subagentes
-En `.claude/agents/`: `implementador`, `revisor`, `probador`, `guardian` y `documentador`. Flujo de cada tarea: implementador → revisor y probador en paralelo (y guardián si toca servidor, Docker o datos) → correcciones (dos rondas como máximo) → documentador → comprobación completa, commit, push de la rama y pull request → Unai revisa y fusiona el pull request.
+En `.claude/agents/`: `implementador`, `revisor`, `probador`, `guardian` y `documentador`. Flujo de cada tarea: implementador → revisor y probador en paralelo (y guardián si toca servidor, Docker o datos) → correcciones (dos rondas como máximo) → documentador → comprobación completa, commit, push de la rama y pull request → con la CI en verde, el coordinador lo fusiona y borra la rama → parar hasta la siguiente tarea.
 
 ## Comandos
 Web, desde `apps/web` (Node 24 o superior):
@@ -88,5 +89,7 @@ CI, en `.github/workflows/ci.yml`: `Web` (`npm run verificar`) y `API` (ruff y p
 - En Linux, sin Landlock la API no arranca, salvo con `NAVAJA_PERMITIR_SIN_LANDLOCK=1`. Esa variable no va en ningún compose; `infraestructura.test.ts` lo comprueba.
 - Una herramienta declara en `programas` los programas externos que lanza (`comprimir`: `gs`). Sus pruebas usan los fixtures `requerir_programas` o `ghostscript`: se saltan sin el programa y fallan si la variable `CI` está definida. El job API de la CI y la imagen de la API instalan Ghostscript.
 - Ghostscript, siempre con `-dSAFER`, con el entorno propio de la herramienta (nunca el del servidor ni `GS_OPTIONS`) y con un tope sacado de `tiempo_restante` (`herramientas/plazo.py`), por debajo del tiempo del trabajo.
+- En la API, un PDF se abre siempre con `abrir_pdf` (`seguridad/validacion.py`), nunca con `pikepdf.open`, y solo dentro del proceso del trabajo: corta los avisos y el registro de qpdf (llevan la ruta y trozos del contenido) y abre sin `inherit_page_attributes`. Sus excepciones llevan la ruta: se pasan a un código fuera del `except`, sin registrarlas ni encadenarlas. En una entrada, `len(pdf.pages)` solo después de la validación común (que cuenta antes con un recorrido con tope): con una página repetida millones de veces gasta gigas antes de poder mirar el límite.
+- Los PDF de prueba de la API salen del fixture `pdfs` de `conftest.py`: `pdfs.con_pikepdf(...)` para PDF válidos (páginas, relleno, ajustes) y `pdfs.a_mano(...)` para escribir los objetos uno a uno, también rotos.
 - Una prueba con `xfail(strict=True)` marca un fallo conocido y apuntado en `docs/tareas.md`. Cuando se arregla, la prueba pasa y obliga a quitar la marca; no se cambia por `skip`.
 - `ci.yml` se escribe en el YAML sencillo que las pruebas saben leer: claves sin comillas, sin mapeos de flujo (`{ ... }`) y sin `${{ }}` dentro de `run:` (los valores van por `env:`). Solo puede haber ese workflow: las pruebas no leerían otro.
