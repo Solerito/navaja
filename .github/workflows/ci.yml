@@ -60,7 +60,7 @@ jobs:
     defaults:
       run:
         working-directory: apps/api
-    # El mismo Python que la imagen (`apps/api/Dockerfile`). uv 0.12.15 no
+    # El mismo Python que la imagen (`apps/api/Dockerfile`). uv no siempre
     # sabe descargar esa versión: la instala setup-python y uv la usa sin
     # descargar otra, como en la imagen.
     env:
@@ -77,8 +77,8 @@ jobs:
       # sha256 de `uv-x86_64-unknown-linux-gnu.tar.gz` de esa versión.
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: 0.12.15
-          checksum: f97935763c04be3e692460a7aaeaaab8fc3b78fcf8b389da820b38ae7423a638
+          version: 0.13.10
+          checksum: bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c
           enable-cache: true
           cache-dependency-glob: apps/api/uv.lock
       # Ghostscript para las pruebas de `comprimir`. Con `CI` definida (GitHub
