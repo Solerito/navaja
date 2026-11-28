@@ -339,22 +339,14 @@ describe("flujo de una herramienta", () => {
     expect(campoDeArchivos()).toBeTruthy();
   });
 
-  it("una herramienta de servidor queda deshabilitada y lo explica", () => {
+  it("una herramienta de servidor se puede usar: la zona de subida no está deshabilitada", () => {
     const deServidor: HerramientaServidor = {
       ficha: { ...ejemploNavegador.ficha, donde: "servidor" },
       opcionesPorDefecto: {},
     };
     render(<Flujo herramienta={deServidor} />);
 
-    expect(screen.getByText(textos.herramienta.noDisponible)).toBeTruthy();
-    expect(campoDeArchivos().disabled).toBe(true);
-    expect(
-      (
-        screen.getByRole("button", {
-          name: textos.flujo.procesar,
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
+    expect(campoDeArchivos().disabled).toBe(false);
   });
 });
 

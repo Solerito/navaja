@@ -1,8 +1,8 @@
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { textos } from "@/textos/es";
-import type { CodigoError, Donde } from "./tipos";
+import type { Aviso, CodigoError, Donde, EtapaServidor } from "./tipos";
 
-export type { CodigoError, Donde } from "./tipos";
+export type { Aviso, CodigoError, Donde, EtapaServidor } from "./tipos";
 
 /** Ids con textos en `es.ts`: una herramienta sin nombre ni descripción no compila. */
 export type IdHerramienta = keyof typeof textos.herramientas;
@@ -30,12 +30,22 @@ export interface Contexto {
   readonly senal?: AbortSignal;
   /** Recibe una fracción entre 0 y 1. */
   readonly avisarProgreso?: (fraccion: number) => void;
+  /** Solo las de servidor: en qué punto va el trabajo (subiendo, en cola...). */
+  readonly avisarEtapa?: (etapa: EtapaServidor) => void;
 }
 
 export interface Resultado {
   readonly nombre: string;
   /** El tipo MIME del resultado es el del propio `Blob` (`datos.type`). */
   readonly datos: Blob;
+  /** Lo que hay que explicar junto al resultado (texto en `textos.avisos`). */
+  readonly aviso?: Aviso;
+}
+
+/** Lo que recibe el componente de opciones de una herramienta. */
+export interface PropiedadesOpciones<Opciones> {
+  readonly valor: Opciones;
+  onCambio(valor: Opciones): void;
 }
 
 /** Un archivo elegido en la interfaz, en el orden en que se procesará. */
@@ -65,6 +75,11 @@ export interface HerramientaNavegador<Opciones = unknown> {
    * el componente y sus dependencias irían a todas las páginas.
    */
   readonly listaArchivos?: ComponentType<PropiedadesListaArchivos>;
+  /**
+   * Componente con los controles para elegir las opciones; sin él, se usan las
+   * de por defecto. Como método, para que el registro admita cualquier `Opciones`.
+   */
+  Opciones?(propiedades: PropiedadesOpciones<Opciones>): ReactNode;
   ejecutar(
     archivos: readonly File[],
     opciones: Opciones,
@@ -72,10 +87,19 @@ export interface HerramientaNavegador<Opciones = unknown> {
   ): Promise<Resultado>;
 }
 
-/** Herramienta de servidor: la ejecuta el cliente genérico de la API (tarea 09). */
+/**
+ * Herramienta de servidor: `ejecutarHerramienta` la pasa a `ejecutarEnServidor`
+ * (`lib/cliente-api.ts`), que valida la entrada igual y habla con `/api/trabajos`.
+ * Las opciones deben ser un objeto: viajan como JSON y el servidor las vuelve a validar.
+ */
 export interface HerramientaServidor<Opciones = unknown> {
   readonly ficha: Ficha<"servidor" | "servidor-ia">;
   readonly opcionesPorDefecto: Opciones;
+  /**
+   * Componente con los controles para elegir las opciones; sin él, se usan las
+   * de por defecto. Como método, para que el registro admita cualquier `Opciones`.
+   */
+  Opciones?(propiedades: PropiedadesOpciones<Opciones>): ReactNode;
 }
 
 export type Herramienta<Opciones = unknown> =
@@ -193,13 +217,34 @@ function esResultadoValido(resultado: unknown): resultado is Resultado {
   );
 }
 
-function esCancelacion(error: unknown): boolean {
-  return error instanceof DOMException && error.name === "AbortError";
+/**
+ * Cualquier fallo como `ErrorHerramienta`: si se ha cancelado, `cancelado`; si ya
+ * lo es, tal cual; si no, `desconocido`. Lo usan los dos puntos de ejecución.
+ */
+export function comoErrorHerramienta(
+  error: unknown,
+  senal?: AbortSignal,
+): ErrorHerramienta {
+  if (
+    senal?.aborted ||
+    (error instanceof DOMException && error.name === "AbortError")
+  ) {
+    return new ErrorHerramienta("cancelado", { cause: error });
+  }
+  if (error instanceof ErrorHerramienta) {
+    return error;
+  }
+  return new ErrorHerramienta("desconocido", { cause: error });
 }
 
-/** Único punto de entrada para ejecutar una herramienta de navegador desde la interfaz. */
+/**
+ * Único punto de entrada para ejecutar una herramienta desde la interfaz. Las de
+ * navegador se ejecutan aquí; las de servidor, con `ejecutarEnServidor`, que se
+ * carga al usarla (con `import()`, que además evita una importación circular).
+ * Falla siempre con `ErrorHerramienta`; al cancelar, con `cancelado`.
+ */
 export async function ejecutarHerramienta<Opciones>(
-  herramienta: HerramientaNavegador<Opciones>,
+  herramienta: Herramienta<Opciones>,
   archivos: readonly File[],
   opciones: Opciones,
   contexto: Contexto = {},
@@ -207,9 +252,14 @@ export async function ejecutarHerramienta<Opciones>(
   const { senal } = contexto;
   try {
     senal?.throwIfAborted();
-    // El tipo ya lo impide; esto cubre llamadas desde código sin tipos.
-    if (herramienta.ficha.donde !== "navegador") {
-      throw new ErrorHerramienta("desconocido");
+    if (!esDeNavegador(herramienta)) {
+      const { ejecutarEnServidor } = await import("@/lib/cliente-api");
+      return await ejecutarEnServidor(
+        herramienta,
+        archivos,
+        opciones,
+        contexto,
+      );
     }
     await validarEntrada(herramienta.ficha, archivos);
     senal?.throwIfAborted();
@@ -223,12 +273,6 @@ export async function ejecutarHerramienta<Opciones>(
     }
     return resultado;
   } catch (error) {
-    if (senal?.aborted || esCancelacion(error)) {
-      throw new ErrorHerramienta("cancelado", { cause: error });
-    }
-    if (error instanceof ErrorHerramienta) {
-      throw error;
-    }
-    throw new ErrorHerramienta("desconocido", { cause: error });
+    throw comoErrorHerramienta(error, senal);
   }
 }

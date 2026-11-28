@@ -16,6 +16,10 @@ services:
   api:
     build: ../apps/api
     image: navaja-api:local
+    environment:
+      # Publica la herramienta de ejemplo (copia el PDF) solo en local y en la CI,
+      # para probar los trabajos de punta a punta. En producción no existe.
+      NAVAJA_HERRAMIENTA_EJEMPLO: "1"
 
 networks:
   # La red interna no permite publicar puertos; el proxy entra por esta.

@@ -1,4 +1,9 @@
-import type { CodigoError, Donde } from "@/herramientas/tipos";
+import type {
+  Aviso,
+  CodigoError,
+  Donde,
+  EtapaServidor,
+} from "@/herramientas/tipos";
 
 /**
  * Todos los textos visibles de la interfaz, en español.
@@ -26,8 +31,6 @@ export const textos = {
   },
   herramienta: {
     volver: "Todas las herramientas",
-    noDisponible:
-      "Esta herramienta todavía no está disponible: se procesará en el servidor y esa parte aún no está lista.",
   },
   subida: {
     elegir: (varios: boolean) => (varios ? "Elige tus PDF" : "Elige un PDF"),
@@ -117,7 +120,19 @@ export const textos = {
     descargar: "Descargar",
     empezarDeNuevo: "Empezar de nuevo",
     tituloError: "No se ha podido procesar",
+    /** En qué punto va un trabajo del servidor; se lee bajo «Procesando…». */
+    etapas: {
+      subiendo: "Subiendo el archivo al servidor…",
+      "en-cola": "En cola, esperando turno…",
+      procesando: "El servidor está procesando tu archivo…",
+      descargando: "Descargando el resultado…",
+    } satisfies Record<EtapaServidor, string>,
   },
+  /** Lo que se explica junto a un resultado correcto, por su código. */
+  avisos: {
+    "original-devuelto":
+      "El resultado pesaba lo mismo o más que tu archivo, así que te devolvemos el original sin cambios.",
+  } satisfies Record<Aviso, string>,
   /** Unidades de tamaño; reciben la cifra ya formateada en español. */
   tamanos: {
     bytes: (cifra: string) => `${cifra}\u00a0B`,
@@ -140,6 +155,34 @@ export const textos = {
       descripcion:
         "Junta varios PDF en uno solo, en el orden que elijas. Arrastra o usa las flechas para ordenarlos.",
     },
+    comprimir: {
+      nombre: "Comprimir PDF",
+      descripcion:
+        "Reduce lo que pesa un PDF bajando la resolución de sus imágenes. Elige entre tres niveles.",
+    },
+  },
+  /** Opciones propias de cada herramienta. */
+  opciones: {
+    comprimir: {
+      titulo: "Nivel de compresión",
+      niveles: {
+        baja: {
+          nombre: "Baja",
+          descripcion:
+            "Reduce las imágenes de más resolución a unos 300 ppp. Apenas se nota; sirve para imprimir.",
+        },
+        media: {
+          nombre: "Media",
+          descripcion:
+            "Reduce las imágenes de más resolución a unos 150 ppp. Se lee bien en pantalla.",
+        },
+        alta: {
+          nombre: "Alta",
+          descripcion:
+            "Reduce las imágenes de más resolución a unos 72 ppp. El archivo más pequeño; las imágenes pierden detalle.",
+        },
+      },
+    },
   },
   errores: {
     "sin-archivos":
@@ -153,7 +196,17 @@ export const textos = {
       "Entre todos, los archivos pesan más de lo que admite esta herramienta.",
     "demasiadas-paginas":
       "Entre todos los archivos hay más páginas de las que admite esta herramienta.",
+    "opciones-no-validas":
+      "Las opciones elegidas no son válidas para esta herramienta.",
     cancelado: "Se ha cancelado el proceso.",
     desconocido: "Algo ha fallado al procesar el archivo. Vuelve a intentarlo.",
+    "tiempo-agotado":
+      "El archivo ha tardado demasiado en procesarse y se ha detenido. Prueba con uno más pequeño.",
+    "subida-lenta":
+      "La subida ha tardado demasiado. Comprueba tu conexión y vuelve a intentarlo.",
+    "cola-llena":
+      "El servidor está ocupado ahora mismo. Vuelve a intentarlo en unos minutos.",
+    "trabajo-no-encontrado":
+      "El resultado ya no está disponible. Vuelve a subir el archivo.",
   } satisfies Record<CodigoError, string>,
 } as const;

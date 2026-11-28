@@ -291,8 +291,12 @@ def test_justo_en_el_limite_pasa_la_validacion(
 
 @herramientas
 def test_con_nombres_raros_devuelve_un_resultado(
-    herramienta: Herramienta[Any], pdf_de_prueba: CrearPdf, carpeta_trabajo: Path
+    herramienta: Herramienta[Any],
+    pdf_de_prueba: CrearPdf,
+    carpeta_trabajo: Path,
+    requerir_programas: Callable[[object], None],
 ) -> None:
+    requerir_programas(herramienta)
     archivos = [
         pdf_de_prueba("mi informe ñ.v2.final.pdf"),
         *_relleno(pdf_de_prueba, herramienta.ficha.entrada.minimo_archivos - 1),

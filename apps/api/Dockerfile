@@ -37,6 +37,13 @@ FROM python:3.13.18-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d
 # De dónde sale la imagen y su licencia: GHCR la enlaza con el repositorio.
 LABEL org.opencontainers.image.source="https://github.com/Solerito/navaja" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
+# Ghostscript para la herramienta `comprimir`, solo en la imagen final. Sin los paquetes
+# recomendados (documentación, utilidades de X...) y sin las listas de apt, que en ejecución
+# no hacen falta. La versión es la de Debian trixie del momento de construir, con sus
+# parches de seguridad: fijarla rompería la construcción en cuanto Debian publique otra.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ghostscript \
+    && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system --gid 1001 navaja \
     && useradd --system --uid 1001 --gid navaja --no-create-home \
        --shell /usr/sbin/nologin navaja
