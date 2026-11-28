@@ -447,6 +447,28 @@ def test_con_otro_hilo_vivo_no_aisla(monkeypatch: pytest.MonkeyPatch) -> None:
         otro.join()
 
 
+@solo_linux
+def test_con_un_hilo_que_python_no_ve_no_aisla() -> None:
+    # Un hilo de `_thread` no cuenta en `threading.active_count()`, como uno que arranque una
+    # biblioteca nativa: se ve en /proc/self/task. En otro proceso, para no aislar las pruebas.
+    codigo = (
+        "import _thread, threading\n"
+        "from navaja_api.seguridad import aislamiento\n"
+        "cerrojo = _thread.allocate_lock()\n"
+        "cerrojo.acquire()\n"
+        "_thread.start_new_thread(cerrojo.acquire, ())\n"
+        "assert threading.active_count() == 1\n"
+        "try:\n"
+        "    aislamiento.aislar_proceso('.', exigir_landlock=False)\n"
+        "except RuntimeError as error:\n"
+        "    print(error)\n"
+    )
+    salida = subprocess.run(
+        [sys.executable, "-c", codigo], capture_output=True, text=True, check=True, timeout=60
+    )
+    assert "un solo hilo" in salida.stdout
+
+
 # --- Filtro de seccomp, sin kernel: se interpreta aquí ------------------------------------------
 
 AUDIT_ARCH = {"x86_64": 0xC000003E, "aarch64": 0xC00000B7}

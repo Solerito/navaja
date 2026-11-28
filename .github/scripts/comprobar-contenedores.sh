@@ -66,9 +66,39 @@ echo "La API responde a través del proxy"
 comprobar 200 "$base/api/salud"
 contiene '"estado":"ok"'
 
-echo "Un trabajo de punta a punta: subir un PDF, esperar y descargarlo"
+# PDF de una página, bien formados (la validación los abre con pikepdf). El
+# primero lleva un comentario con una marca para buscarla después en los
+# registros; el segundo es tan pequeño que comprimirlo no lo reduce.
 pdf="$temporal/minimo.pdf"
-printf '%%PDF-1.4\n%%comprobacion-de-navaja\n%%%%EOF\n' >"$pdf"
+pdf_comprimir="$temporal/una-pagina.pdf"
+python3 - "$pdf" "$pdf_comprimir" <<'PYTHON'
+import sys
+
+objetos = [
+    b"<< /Type /Catalog /Pages 2 0 R >>",
+    b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+]
+
+
+def una_pagina(comentario):
+    pdf = bytearray(b"%PDF-1.4\n" + comentario)
+    offsets = []
+    for numero, objeto in enumerate(objetos, start=1):
+        offsets.append(len(pdf))
+        pdf += b"%d 0 obj\n%s\nendobj\n" % (numero, objeto)
+    inicio = len(pdf)
+    pdf += b"xref\n0 4\n0000000000 65535 f \n"
+    pdf += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    pdf += b"trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % inicio
+    return bytes(pdf)
+
+
+open(sys.argv[1], "wb").write(una_pagina(b"%comprobacion-de-navaja\n"))
+open(sys.argv[2], "wb").write(una_pagina(b""))
+PYTHON
+
+echo "Un trabajo de punta a punta: subir un PDF, esperar y descargarlo"
 # `--data-binary` ya hace que la petición sea un POST, con el archivo tal cual.
 comprobar 202 --data-binary "@$pdf" -H 'Content-Type: application/pdf' \
   "$base/api/trabajos?herramienta=ejemplo-servidor"
@@ -96,30 +126,27 @@ echo "Tras descargarlo, el trabajo ya no existe"
 comprobar 404 "$base/api/trabajos/$id/resultado"
 contiene '"codigo":"trabajo-no-encontrado"'
 
-echo "Comprimir de punta a punta: Ghostscript dentro del proceso aislado del trabajo"
-# Un PDF de una página, bien formado y tan pequeño que comprimirlo no lo reduce:
-# vuelve el original con el aviso. Así se prueba Ghostscript con Landlock y
-# seccomp dentro del contenedor sin depender de cuánto comprima.
-pdf_comprimir="$temporal/una-pagina.pdf"
-python3 - "$pdf_comprimir" <<'PYTHON'
-import sys
+echo "Un PDF sin páginas ni estructura se rechaza al validarlo con pikepdf"
+vacio="$temporal/vacio.pdf"
+printf '%%PDF-1.4\n%%%%EOF\n' >"$vacio"
+comprobar 202 --data-binary "@$vacio" -H 'Content-Type: application/pdf' \
+  "$base/api/trabajos?herramienta=ejemplo-servidor"
+id_vacio=$(sed -n 's/.*"id":"\([A-Za-z0-9_-]\{43\}\)".*/\1/p' "$cuerpo")
+[ -n "$id_vacio" ] || fallo "La respuesta no trae el id del trabajo sin páginas"
+for _ in $(seq 60); do
+  comprobar 200 "$base/api/trabajos/$id_vacio"
+  if grep -qE '"estado":"(error|terminado)"' "$cuerpo"; then
+    break
+  fi
+  sleep 0.5
+done
+contiene '"estado":"error"'
+contiene '"codigo":"pdf-danado"'
 
-objetos = [
-    b"<< /Type /Catalog /Pages 2 0 R >>",
-    b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
-]
-pdf = bytearray(b"%PDF-1.4\n")
-offsets = []
-for numero, objeto in enumerate(objetos, start=1):
-    offsets.append(len(pdf))
-    pdf += b"%d 0 obj\n%s\nendobj\n" % (numero, objeto)
-inicio = len(pdf)
-pdf += b"xref\n0 4\n0000000000 65535 f \n"
-pdf += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
-pdf += b"trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % inicio
-open(sys.argv[1], "wb").write(pdf)
-PYTHON
+echo "Comprimir de punta a punta: Ghostscript dentro del proceso aislado del trabajo"
+# Con un PDF tan pequeño vuelve el original con el aviso. Así se prueba
+# Ghostscript con Landlock y seccomp dentro del contenedor sin depender de
+# cuánto comprima.
 comprobar 202 --data-binary "@$pdf_comprimir" -H 'Content-Type: application/pdf' \
   -H 'X-Navaja-Opciones: {"nivel":"media"}' \
   "$base/api/trabajos?herramienta=comprimir"

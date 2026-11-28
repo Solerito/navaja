@@ -44,7 +44,8 @@ class Trabajo:
     donde: Donde = "servidor"
     tamano_bytes: int = 0
     paginas: int | None = None
-    """Se sabrán cuando se cuenten las páginas (tarea 11)."""
+    """Hoy siempre `None` (la bitácora escribe `-`): las páginas se cuentan en el proceso del
+    trabajo, que aún no se las devuelve al servidor."""
     estado: EstadoTrabajo = "en-cola"
     codigo: CodigoErrorApi | None = None
     progreso: float | None = None

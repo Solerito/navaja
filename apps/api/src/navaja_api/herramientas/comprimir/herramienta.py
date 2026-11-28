@@ -18,18 +18,30 @@ añadiría opciones.
 
 Si el resultado no cabe en el tope de tamaño de archivo del trabajo (`RLIMIT_FSIZE`), el
 kernel mata a Ghostscript con SIGXFSZ: también entonces se devuelve el original.
+
+Ghostscript repara como puede los PDF rotos y podría dejarse páginas por el camino: si el
+comprimido no tiene las mismas páginas que la entrada, o pikepdf no lo puede abrir, también se
+devuelve el original.
+
+`pdfwrite` reescribe el PDF entero: si la entrada tiene una firma digital, en el comprimido deja
+de valer, y se avisa con `firma-invalidada`. Los PDF cifrados (también los que solo tienen
+restricciones) ya los rechaza la validación común con `pdf-protegido`: saldrían sin ellas.
 """
 
 import os
 import shutil
 import signal
 import subprocess
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
+import pikepdf
 from pydantic import BaseModel, ConfigDict
 
 from navaja_api.herramientas.contrato import (
+    Aviso,
+    CodigoError,
     Entrada,
     ErrorHerramienta,
     Ficha,
@@ -37,7 +49,7 @@ from navaja_api.herramientas.contrato import (
     Resultado,
 )
 from navaja_api.herramientas.plazo import tiempo_restante
-from navaja_api.seguridad.validacion import CABECERA_PDF
+from navaja_api.seguridad.validacion import CABECERA_PDF, abrir_pdf
 
 Nivel = Literal["baja", "media", "alta"]
 
@@ -52,6 +64,10 @@ _MUERTO_POR_TAMANO = -getattr(signal, "SIGXFSZ", 25)
 # Nombres fijos en la carpeta del trabajo; la descarga lleva el nombre sugerido.
 NOMBRE_SALIDA = "comprimido.pdf"
 NOMBRE_ORIGINAL = "original.pdf"
+# Tope de nodos del árbol de campos del formulario que se meten para buscar una firma.
+MAXIMO_CAMPOS = 100_000
+# Bit 2 de `SigFlags` en `/AcroForm` (AppendOnly).
+_APPEND_ONLY = 2
 
 
 class Opciones(BaseModel):
@@ -87,6 +103,103 @@ def _es_pdf(ruta: Path) -> bool:
             return archivo.read(len(CABECERA_PDF)) == CABECERA_PDF
     except OSError:
         return False
+
+
+def tiene_firma(pdf: pikepdf.Pdf) -> bool:
+    """Si el PDF tiene una firma digital que se perdería al reescribirlo.
+
+    Cuenta como firmado: un `/Perms` en el catálogo con `/DocMDP` o `/UR3` (firma de
+    certificación o de derechos de uso), el bit 2 de `SigFlags` (AppendOnly: el documento tiene
+    firmas y solo admite añadir al final) o un campo de tipo `/Sig` (también heredado del campo
+    padre) con valor (`/V`). El bit 1 de `SigFlags` (SignaturesExist) no basta: solo dice que hay
+    un campo de firma, firmado o no (PDF 32000-1, tabla 219).
+    """
+    permisos = pdf.Root.get("/Perms")
+    if isinstance(permisos, pikepdf.Dictionary) and any(
+        clave in permisos for clave in ("/DocMDP", "/UR3")
+    ):
+        return True
+    formulario = pdf.Root.get("/AcroForm")
+    if not isinstance(formulario, pikepdf.Dictionary):
+        return False
+    banderas = formulario.get("/SigFlags")
+    # pikepdf da los enteros como `int` y los reales como `Decimal`; `bool` no cuenta.
+    if (
+        isinstance(banderas, int | Decimal)
+        and not isinstance(banderas, bool)
+        and int(banderas) & _APPEND_ONLY
+    ):
+        return True
+    campos = formulario.get("/Fields")
+    if not isinstance(campos, pikepdf.Array):
+        return False
+    firma = pikepdf.Name("/Sig")
+    pendientes: list[tuple[object, object]] = []
+    metidos = 0
+
+    def meter(hijos: pikepdf.Array, tipo: object) -> bool:
+        """Mete los hijos en `pendientes`; `False` si con ellos se pasa de `MAXIMO_CAMPOS`."""
+        nonlocal metidos
+        metidos += len(hijos)
+        if metidos > MAXIMO_CAMPOS:
+            return False
+        pendientes.extend((hijo, tipo) for hijo in hijos)
+        return True
+
+    # Iterativo, con los objetos ya vistos y un tope: un PDF puede traer ciclos en `/Kids`.
+    # Si el formulario no cabe en el tope, se da por firmado: mejor un aviso de más que perder
+    # una firma sin decirlo.
+    if not meter(campos, None):
+        return True
+    vistos: set[tuple[int, int]] = set()
+    while pendientes:
+        campo, tipo_heredado = pendientes.pop()
+        if not isinstance(campo, pikepdf.Dictionary):
+            continue
+        if campo.is_indirect:
+            if campo.objgen in vistos:
+                continue
+            vistos.add(campo.objgen)
+        tipo = campo.get("/FT", tipo_heredado)
+        if tipo == firma and "/V" in campo:
+            return True
+        hijos = campo.get("/Kids")
+        if isinstance(hijos, pikepdf.Array) and not meter(hijos, tipo):
+            return True
+    return False
+
+
+def _analizar_entrada(entrada: Path) -> tuple[int, bool]:
+    """Páginas de la entrada y si tiene firma. Ya ha pasado la validación común; si aun así
+    no se puede leer, `desconocido`."""
+    codigo: CodigoError | None = None
+    paginas, firmada = 0, False
+    try:
+        with abrir_pdf(entrada) as pdf:
+            paginas = len(pdf.pages)
+            try:
+                firmada = tiene_firma(pdf)
+            except Exception:
+                # Un formulario tan roto que no se puede recorrer no tumba la compresión: no se
+                # avisa de una firma que no se ha podido ver (la página ya lo dice antes de subir).
+                firmada = False
+    except Exception:
+        codigo = "desconocido"
+    if codigo is not None:
+        # Fuera del except: el mensaje de pikepdf lleva la ruta.
+        raise ErrorHerramienta(codigo)
+    return paginas, firmada
+
+
+def _paginas_del_resultado(salida: Path) -> int | None:
+    """Páginas del comprimido, o `None` si pikepdf no lo puede abrir."""
+    try:
+        with abrir_pdf(salida) as pdf:
+            if pdf.is_encrypted:
+                return None
+            return len(pdf.pages)
+    except Exception:
+        return None
 
 
 def _es_la_entrada(ruta: Path, entrada: Path) -> bool:
@@ -131,7 +244,6 @@ class Comprimir:
         id="comprimir",
         donde="servidor",
         entrada=Entrada(minimo_archivos=1, maximo_archivos=1),
-        # Las páginas se cuentan en la tarea 11 (pikepdf); hasta entonces no se despliega.
         limites=Limites(tamano_maximo_bytes=50 * 1024 * 1024, paginas_maximas=300),
     )
     tipo_opciones = Opciones
@@ -144,6 +256,7 @@ class Comprimir:
         if programa is None:
             raise ErrorHerramienta("desconocido")
         entrada = archivos[0]
+        paginas, firmada = _analizar_entrada(entrada)
         salida = _ruta_de_salida(carpeta_trabajo, entrada)
         argumentos = [
             programa,
@@ -185,7 +298,14 @@ class Comprimir:
             # Comprimido no gana nada: se devuelve el original y la web lo explica.
             salida.unlink()
             return self._original(entrada, carpeta_trabajo)
-        return Resultado(ruta=salida, tipo_mime="application/pdf", nombre_sugerido=NOMBRE_SALIDA)
+        if _paginas_del_resultado(salida) != paginas:
+            # Ghostscript se ha dejado (o inventado) páginas al reparar: el original es más fiel.
+            salida.unlink()
+            return self._original(entrada, carpeta_trabajo)
+        aviso: Aviso | None = "firma-invalidada" if firmada else None
+        return Resultado(
+            ruta=salida, tipo_mime="application/pdf", nombre_sugerido=NOMBRE_SALIDA, aviso=aviso
+        )
 
     @staticmethod
     def _original(entrada: Path, carpeta: Path) -> Resultado:
