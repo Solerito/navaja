@@ -41,8 +41,8 @@ export type CodigoError =
  * Mismos literales que `Aviso` en `apps/api`:
  * - «original-devuelto»: el resultado no mejoraba el archivo (pesaba lo mismo o más,
  *   o se dejaba páginas) y se devuelve el original sin cambios.
- * - «firma-invalidada»: el archivo tenía una firma digital y el resultado es un PDF
- *   reescrito, en el que la firma ya no vale.
+ * - «firma-invalidada»: algún archivo tenía una firma digital y el resultado es un
+ *   PDF reescrito (comprimido o unido), en el que la firma ya no vale.
  */
 export type Aviso = "original-devuelto" | "firma-invalidada";
 

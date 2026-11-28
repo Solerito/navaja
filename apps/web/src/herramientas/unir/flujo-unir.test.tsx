@@ -96,6 +96,11 @@ describe("unir en el flujo", () => {
     expect(await anchosDelResultado()).toEqual([100, 300]);
   });
 
+  it("antes de unir dice que las firmas digitales dejan de valer", () => {
+    render(<Flujo herramienta={unir} />);
+    expect(screen.getByText(textos.opciones.unir.antesDeUnir)).toBeTruthy();
+  });
+
   it("con un solo archivo no deja unir", async () => {
     const usuario = userEvent.setup();
     render(<Flujo herramienta={unir} />);

@@ -1,4 +1,5 @@
 import type { HerramientaNavegador } from "../contrato";
+import { AntesDeUnir } from "./antes-de-unir";
 import { ejecutar, type Opciones } from "./ejecutar";
 import { ficha } from "./ficha";
 import { ListaUnir } from "./lista";
@@ -9,4 +10,5 @@ export const unir: HerramientaNavegador<Opciones> = {
   opcionesPorDefecto: {},
   ejecutar,
   listaArchivos: ListaUnir,
+  Opciones: AntesDeUnir,
 };

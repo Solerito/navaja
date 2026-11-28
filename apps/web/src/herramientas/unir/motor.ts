@@ -5,6 +5,7 @@
 import { PDFDocument } from "@cantoo/pdf-lib";
 import { comprobarArbolDePaginas } from "./arbol";
 import { FalloUnion } from "./fallo";
+import { tieneFirma } from "./firma";
 import { Formularios } from "./formularios";
 import { limpiarPagina, quitarObjetosSueltos } from "./limpieza";
 
@@ -17,6 +18,12 @@ export interface OpcionesUnion {
   readonly senal?: AbortSignal;
 }
 
+export interface ResultadoUnion {
+  readonly datos: Uint8Array;
+  /** Si algún original tenía una firma digital, que en el resultado ya no vale. */
+  readonly firmada: boolean;
+}
+
 /**
  * Une los PDF en el orden recibido con `@cantoo/pdf-lib` (ver la decisión
  * 0004). Del original solo pasan las páginas y sus formularios:
@@ -27,22 +34,26 @@ export interface OpcionesUnion {
  *   anotaciones las acciones con JavaScript (ver `limpieza.ts`).
  * - Si un archivo no se puede leer entero, falla: nunca un resultado al que
  *   le falten páginas (ver `arbol.ts`).
+ * - Las firmas digitales no pasan (ver `formularios.ts`); si algún original
+ *   tenía una de verdad, se dice en `firmada` (ver `firma.ts`).
  */
 export async function unirPdf(
   entradas: readonly ArrayBuffer[],
   { paginasMaximas, avisarProgreso, senal }: OpcionesUnion,
-): Promise<Uint8Array> {
+): Promise<ResultadoUnion> {
   const salida = await PDFDocument.create({ updateMetadata: false });
   const formularios = new Formularios(salida);
   let paginas = 0;
+  let firmada = false;
   for (const [indice, bytes] of entradas.entries()) {
     senal?.throwIfAborted();
     const origen = await PDFDocument.load(bytes, { updateMetadata: false });
+    // Antes que `getPageCount()`: pdf-lib recorre el árbol entero y crea un
+    // objeto por cada hoja, también si es la misma repetida millones de veces.
+    // El recorrido propio se para en cuanto pasa de lo que queda del total.
+    comprobarArbolDePaginas(origen, paginasMaximas - paginas);
     paginas += origen.getPageCount();
-    if (paginas > paginasMaximas) {
-      throw new FalloUnion("demasiadas-paginas");
-    }
-    comprobarArbolDePaginas(origen, paginasMaximas);
+    firmada ||= tieneFirma(origen);
     const copiadas = await salida.copyPages(origen, origen.getPageIndices());
     for (const pagina of copiadas) {
       limpiarPagina(pagina);
@@ -59,10 +70,10 @@ export async function unirPdf(
   formularios.cerrar();
   quitarObjetosSueltos(salida);
   senal?.throwIfAborted();
-  const resultado = await salida.save({
+  const datos = await salida.save({
     addDefaultPage: false,
     updateFieldAppearances: false,
   });
   avisarProgreso?.(1);
-  return resultado;
+  return { datos, firmada };
 }

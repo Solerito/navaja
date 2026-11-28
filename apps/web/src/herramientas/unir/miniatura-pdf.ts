@@ -13,6 +13,11 @@ interface PdfjsCargado {
   readonly modulo: Pdfjs;
   /** Se rechaza si el worker de pdf.js deja de funcionar (no carga, se queda sin memoria). */
   readonly caida: Promise<never>;
+  /**
+   * Termina el worker y olvida esta carga: la siguiente miniatura empieza con
+   * uno nuevo. Para cuando se ha caído o se ha quedado ocupado sin contestar.
+   */
+  descartar(): void;
 }
 
 let pdfjs: Promise<PdfjsCargado> | null = null;
@@ -49,19 +54,22 @@ function cargarPdfjs(): Promise<PdfjsCargado> {
       const worker = new Worker(new URL("./pdf-worker.ts", import.meta.url), {
         type: "module",
       });
+      const descartar = () => {
+        worker.terminate();
+        if (modulo.GlobalWorkerOptions.workerPort === worker) {
+          modulo.GlobalWorkerOptions.workerPort = null;
+        }
+        // La siguiente miniatura vuelve a intentarlo con un worker nuevo.
+        if (pdfjs === carga) {
+          pdfjs = null;
+        }
+      };
       const caida = new Promise<never>((_, rechazar) => {
         worker.addEventListener(
           "error",
           (evento) => {
             evento.preventDefault();
-            worker.terminate();
-            if (modulo.GlobalWorkerOptions.workerPort === worker) {
-              modulo.GlobalWorkerOptions.workerPort = null;
-            }
-            // La siguiente miniatura vuelve a intentarlo con un worker nuevo.
-            if (pdfjs === carga) {
-              pdfjs = null;
-            }
+            descartar();
             rechazar(new Error("El worker de pdf.js ha fallado."));
           },
           { once: true },
@@ -70,7 +78,7 @@ function cargarPdfjs(): Promise<PdfjsCargado> {
       // Si nadie está esperando cuando falla, que no quede un rechazo sin atender.
       caida.catch(() => undefined);
       modulo.GlobalWorkerOptions.workerPort = worker;
-      return { modulo, caida };
+      return { modulo, caida, descartar };
     },
     (error: unknown) => {
       // Si falla la descarga, se puede volver a intentar con el siguiente archivo.
@@ -100,29 +108,40 @@ export function generarMiniatura(
 
 async function pintar(archivo: Blob, senal: AbortSignal): Promise<Blob> {
   senal.throwIfAborted();
-  const { modulo, caida } = await cargarPdfjs();
+  const { modulo, caida, descartar } = await cargarPdfjs();
   const datos = new Uint8Array(await archivo.arrayBuffer());
   senal.throwIfAborted();
   const tarea = modulo.getDocument(parametrosDocumento(datos));
   const plazo = temporizador(TIEMPO_MAXIMO_MS);
   const cancelacion = alAbortar(senal);
+  let agotado = false;
   try {
     return await Promise.race([
       dibujar(tarea),
       caida,
-      plazo.promesa,
+      plazo.promesa.catch((error: unknown) => {
+        agotado = true;
+        throw error;
+      }),
       cancelacion.promesa,
     ]);
   } finally {
     plazo.parar();
     cancelacion.quitar();
-    // Si el worker no contesta, `destroy` tampoco: no se espera para siempre.
-    const espera = temporizador(TIEMPO_PARA_SOLTAR_MS);
-    await Promise.race([
-      tarea.destroy().catch(() => undefined),
-      espera.promesa.catch(() => undefined),
-    ]);
-    espera.parar();
+    if (agotado) {
+      // El worker sigue ocupado con este PDF y las siguientes miniaturas
+      // esperarían detrás hasta caer también por tiempo: se termina.
+      descartar();
+      tarea.destroy().catch(() => undefined);
+    } else {
+      // Si el worker no contesta, `destroy` tampoco: no se espera para siempre.
+      const espera = temporizador(TIEMPO_PARA_SOLTAR_MS);
+      await Promise.race([
+        tarea.destroy().catch(() => undefined),
+        espera.promesa.catch(() => undefined),
+      ]);
+      espera.parar();
+    }
   }
 }
 

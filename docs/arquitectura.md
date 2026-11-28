@@ -60,12 +60,12 @@ Fase 2: dividir, extraer y rotar (navegador), marca de agua (navegador), OCR en 
 
 ## Unir en el navegador
 
-Unir es la primera herramienta y no sale del equipo del usuario. Por qué `@cantoo/pdf-lib` y qué añade el motor a la biblioteca (comprobar que no falta ninguna página, rehacer los formularios, quitar metadatos y JavaScript) está en la [decisión 0004](decisiones/0004-unir-con-cantoo-pdf-lib.md). Cómo encajan las piezas:
+Unir es la primera herramienta de navegador y no sale del equipo del usuario. Por qué `@cantoo/pdf-lib` y qué añade el motor a la biblioteca (comprobar que no falta ninguna página, rehacer los formularios, quitar metadatos, JavaScript y otras acciones que salen del documento, y avisar de las firmas que dejan de valer) está en la [decisión 0004](decisiones/0004-unir-con-cantoo-pdf-lib.md). Cómo encajan las piezas:
 - La unión corre en un Web Worker que se crea para cada unión y se termina al acabar o al cancelar: la página sigue respondiendo y la memoria se libera.
-- Las miniaturas (primera página de cada archivo) las pinta pdf.js en su propio worker, servido desde la web como un archivo más, sin pedir nada a la red.
+- Las miniaturas (primera página de cada archivo) las pinta pdf.js en su propio worker, servido desde la web como un archivo más, sin pedir nada a la red. Si una tarda más de 15 segundos, se da por fallida y ese worker se termina: las siguientes usan uno nuevo y no esperan detrás.
 - La lista se ordena con dnd-kit: arrastrando con ratón o con el dedo, con el teclado, o con los botones subir, bajar y quitar. Los movimientos se anuncian al lector de pantalla.
 - La lista con miniaturas, dnd-kit y pdf.js se descargan solo cuando hay archivos elegidos en esta herramienta; `@cantoo/pdf-lib`, solo dentro del worker al unir.
-- Límites, pensados para la memoria de un móvil: de 2 a 20 archivos, 50 MB por archivo, 200 MB y 500 páginas entre todos. El resultado se llama `unido.pdf` y no lleva los metadatos de los originales.
+- Límites, pensados para la memoria de un móvil: de 2 a 20 archivos, 50 MB por archivo, 200 MB y 500 páginas entre todos. El resultado se llama `unido.pdf` y no lleva los metadatos de los originales. Si algún original tenía una firma digital, lleva el aviso `firma-invalidada`.
 
 ## Trabajos en el servidor
 

@@ -597,9 +597,11 @@ describe("unir PDF dañados o protegidos", () => {
     ).toBe("desconocido");
   });
 
-  it("un árbol que repite nodos para aparentar millones de páginas se corta por el límite", async () => {
-    // 2^18 hojas que en realidad son la misma página.
-    const niveles = 18;
+  it("un árbol que repite nodos para aparentar billones de páginas se corta por el límite, y rápido", async () => {
+    // 2^40 hojas que en realidad son la misma página. Si se contaran con
+    // `getPageCount()` antes del recorrido con tope, pdf-lib crearía un objeto
+    // por hoja y agotaría la memoria mucho antes de llegar a 40 niveles.
+    const niveles = 40;
     const objetos: Objeto[] = ["<< /Type /Catalog /Pages 2 0 R >>"];
     for (let i = 0; i < niveles; i++) {
       objetos.push(

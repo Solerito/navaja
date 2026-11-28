@@ -1,4 +1,9 @@
-import { type Contexto, ErrorHerramienta, type Resultado } from "../contrato";
+import {
+  type Aviso,
+  type Contexto,
+  ErrorHerramienta,
+  type Resultado,
+} from "../contrato";
 import { ficha } from "./ficha";
 import type { PeticionUnion, RespuestaUnion } from "./protocolo";
 
@@ -25,23 +30,29 @@ export async function ejecutar(
     entradas,
     paginasMaximas: ficha.limites.paginasMaximas,
   };
-  const datos =
+  const { datos, aviso } =
     typeof Worker === "function"
       ? await unirEnWorker(peticion, contexto)
       : await unirAqui(peticion, contexto);
-  return {
-    nombre: NOMBRE_RESULTADO,
-    datos: new Blob([datos as Uint8Array<ArrayBuffer>], {
-      type: "application/pdf",
-    }),
-  };
+  const blob = new Blob([datos as Uint8Array<ArrayBuffer>], {
+    type: "application/pdf",
+  });
+  // Solo el aviso que puede dar unir: lo que llegue del worker no se acepta a ciegas.
+  return aviso === "firma-invalidada"
+    ? { nombre: NOMBRE_RESULTADO, datos: blob, aviso }
+    : { nombre: NOMBRE_RESULTADO, datos: blob };
+}
+
+interface Unido {
+  readonly datos: Uint8Array;
+  readonly aviso?: Aviso;
 }
 
 /** Atiende las respuestas del motor; devuelve `true` cuando ya no habrá más. */
 function recibir(
   respuesta: RespuestaUnion,
   { avisarProgreso }: Contexto,
-  resolver: (datos: Uint8Array) => void,
+  resolver: (unido: Unido) => void,
   rechazar: (motivo: unknown) => void,
 ): boolean {
   if (respuesta.tipo === "progreso") {
@@ -49,7 +60,7 @@ function recibir(
     return false;
   }
   if (respuesta.tipo === "resultado") {
-    resolver(respuesta.datos);
+    resolver({ datos: respuesta.datos, aviso: respuesta.aviso });
   } else {
     rechazar(new ErrorHerramienta(respuesta.codigo));
   }
@@ -59,7 +70,7 @@ function recibir(
 function unirEnWorker(
   peticion: PeticionUnion,
   contexto: Contexto,
-): Promise<Uint8Array> {
+): Promise<Unido> {
   const { senal } = contexto;
   return new Promise((resolver, rechazar) => {
     const worker = new Worker(new URL("./worker.ts", import.meta.url), {
@@ -104,7 +115,7 @@ function unirEnWorker(
 async function unirAqui(
   peticion: PeticionUnion,
   contexto: Contexto,
-): Promise<Uint8Array> {
+): Promise<Unido> {
   const { atenderPeticion } = await import("./protocolo");
   return new Promise((resolver, rechazar) => {
     atenderPeticion(

@@ -107,13 +107,11 @@ Para cerrar la tarea 07 (a mano, en un navegador real; las pruebas automáticas 
 - Con un lector de pantalla real: las instrucciones del asa y los anuncios al coger, mover, soltar y cancelar.
 - La lista con miniaturas a 360 px de ancho.
 
-Para la tarea 08 (errores claros):
-- Unir aún no pasa `password: ""`, así que un PDF cifrado solo con contraseña de propietario (se abre sin pedir nada) falla con el error genérico. Decidir si se unen y con qué mensaje, y distinguir el caso «hace falta contraseña» para decir «PDF protegido» (ver la [decisión 0004](decisiones/0004-unir-con-cantoo-pdf-lib.md)).
-
 Para la tarea 08 (errores de unir), pendiente de integrar:
 - Está hecha y subida en `tarea/08-errores-unir`, sin pull request. Sale de la rama de la 07 de antes de integrar `main`: hay que integrarla sobre `main` (ya con la 07 y la 11) y abrir su pull request.
 - Ya existen en el contrato `pdf-protegido`, `pdf-danado` y `sin-paginas` (tarea 11). Unir sigue fallando con `desconocido` si entre todos los archivos no hay ninguna página; la 08 puede usar `sin-paginas` y los otros dos.
 - Las páginas se suman igual en los dos lados: entre todos los archivos, con `demasiadas-paginas` si pasan de `paginasMaximas` (unir, en su motor, con 500; el servidor, en la validación común).
+- Unir aún no pasa `password: ""`, así que un PDF cifrado solo con contraseña de propietario (se abre sin pedir nada) falla con el error genérico. Decidir si se unen y con qué mensaje, y distinguir el caso «hace falta contraseña» para decir «PDF protegido» (ver la [decisión 0004](decisiones/0004-unir-con-cantoo-pdf-lib.md)).
 
 Para la tarea 11 (validación) y la fase 2 (herramientas de servidor):
 - Hecho en la tarea 11: la validación común abre cada PDF con pikepdf dentro del proceso del trabajo y rechaza los dañados (`pdf-danado`), los cifrados de cualquier forma, también solo con contraseña de propietario (`pdf-protegido`, ver `docs/decisiones/0007-rechazar-cualquier-pdf-cifrado.md`), los que no tienen páginas (`sin-paginas`) y los que pasan del límite sumando todos los archivos (`demasiadas-paginas`). Las páginas se cuentan con un recorrido propio y con tope antes de `len(pdf.pages)`, contra un árbol con una misma página repetida millones de veces. `comprimir` compara las páginas de la entrada y del resultado (si no coinciden o el resultado no se puede abrir, devuelve el original con `original-devuelto`) y, si la entrada tenía una firma digital y se devuelve el comprimido, avisa con `firma-invalidada`. La página de `comprimir` lo dice antes de subir. `aislar_proceso` cuenta también los hilos del sistema (`/proc/self/task`), no solo los de Python. Queda levantada la condición de no desplegar `comprimir` sin esta tarea.

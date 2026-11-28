@@ -133,7 +133,7 @@ export const textos = {
     "original-devuelto":
       "No hemos conseguido un archivo más ligero con todas sus páginas, así que te devolvemos el original sin cambios.",
     "firma-invalidada":
-      "Tu PDF tenía una firma digital y en el archivo comprimido ya no es válida. Si necesitas la firma, usa el original.",
+      "Un PDF de los que has elegido tenía una firma digital y en el resultado ya no es válida. Si necesitas la firma, usa el original.",
   } satisfies Record<Aviso, string>,
   /** Unidades de tamaño; reciben la cifra ya formateada en español. */
   tamanos: {
@@ -165,6 +165,11 @@ export const textos = {
   },
   /** Opciones propias de cada herramienta. */
   opciones: {
+    unir: {
+      /** Lo que conviene saber antes de unir. */
+      antesDeUnir:
+        "Si alguno de los PDF tiene una firma digital, en el unido deja de ser válida.",
+    },
     comprimir: {
       titulo: "Nivel de compresión",
       /** Lo que conviene saber antes de subir; `paginas` es el máximo de la ficha. */

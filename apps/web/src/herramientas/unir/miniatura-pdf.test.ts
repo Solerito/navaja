@@ -181,6 +181,33 @@ describe("miniaturas con pdf.js", () => {
     await expect(segunda).resolves.toBeInstanceOf(Blob);
   });
 
+  it("al pasar el plazo termina el worker ocupado y la siguiente usa uno nuevo", async () => {
+    const { generarMiniatura, TIEMPO_MAXIMO_MS } = await cargar();
+    const senal = new AbortController().signal;
+    await precargar(generarMiniatura);
+    const colgada = tareaColgada();
+    pdfjs.getDocument.mockImplementationOnce(() => colgada);
+
+    const primera = generarMiniatura(pdf(), senal);
+    primera.catch(() => undefined);
+    const segunda = generarMiniatura(pdf(), senal);
+    await vi.advanceTimersByTimeAsync(0);
+    // La precarga y la colgada; la segunda espera su turno.
+    expect(pdfjs.getDocument).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(TIEMPO_MAXIMO_MS);
+    await expect(primera).rejects.toThrow();
+    expect(WorkerFalso.instancias[0].terminado).toBe(true);
+    expect(colgada.destroy).toHaveBeenCalled();
+    // Sin esperar a que `destroy` conteste: la siguiente va enseguida a otro worker.
+    await expect(segunda).resolves.toBeInstanceOf(Blob);
+    expect(WorkerFalso.instancias).toHaveLength(2);
+    expect(WorkerFalso.instancias[1].terminado).toBe(false);
+    expect(pdfjs.GlobalWorkerOptions.workerPort).toBe(
+      WorkerFalso.instancias[1],
+    );
+  });
+
   it("abortar corta la miniatura en curso y la cola sigue", async () => {
     const { generarMiniatura } = await cargar();
     await precargar(generarMiniatura);

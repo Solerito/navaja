@@ -309,6 +309,130 @@ async function pdfConCampo(nombre: string, valor: string): Promise<File> {
   });
 }
 
+/** Un PDF con un enlace cuya acción es del tipo dado (y, si se pide, otra detrás con `/Next`). */
+async function pdfConAccion(tipo: string, detras?: string): Promise<File> {
+  const documento = await PDFDocument.create();
+  const { context } = documento;
+  const pagina = documento.addPage([300, 400]);
+  const accion = context.obj({ S: tipo });
+  accion.set(PDFName.of("F"), PDFString.of("ACCION-SECRETO"));
+  if (detras !== undefined) {
+    accion.set(PDFName.of("Next"), context.obj({ S: detras }));
+  }
+  const enlace = context.obj({
+    Type: "Annot",
+    Subtype: "Link",
+    Rect: [0, 0, 10, 10],
+  });
+  enlace.set(PDFName.of("A"), accion);
+  pagina.node.set(
+    PDFName.of("Annots"),
+    context.obj([context.register(enlace)]),
+  );
+  const bytes = await documento.save();
+  return new File([bytes as Uint8Array<ArrayBuffer>], "accion.pdf", {
+    type: "application/pdf",
+  });
+}
+
+describe("unir quita las acciones que hacen algo fuera del PDF", () => {
+  it.each([["Launch"], ["SubmitForm"], ["ImportData"]])(
+    "quita la acción /%s de un enlace",
+    async (tipo) => {
+      const resultado = await ejecutarHerramienta(
+        unir,
+        [await pdfConAccion(tipo), await pdfConPaginas([100])],
+        {},
+      );
+      const salida = await PDFDocument.load(
+        await resultado.datos.arrayBuffer(),
+      );
+      const todo = textoDeTodosLosObjetos(salida);
+      expect(todo).not.toContain(`/${tipo}`);
+      expect(todo).not.toContain("ACCION-SECRETO");
+    },
+  );
+
+  it("quita también la acción si una de las que la siguen (/Next) es de esas", async () => {
+    const resultado = await ejecutarHerramienta(
+      unir,
+      [await pdfConAccion("GoTo", "Launch"), await pdfConPaginas([100])],
+      {},
+    );
+    const salida = await PDFDocument.load(await resultado.datos.arrayBuffer());
+    expect(textoDeTodosLosObjetos(salida)).not.toContain("/Launch");
+  });
+
+  it("deja las acciones que se quedan dentro del documento", async () => {
+    const resultado = await ejecutarHerramienta(
+      unir,
+      [await pdfConAccion("GoTo"), await pdfConPaginas([100])],
+      {},
+    );
+    const salida = await PDFDocument.load(await resultado.datos.arrayBuffer());
+    expect(textoDeTodosLosObjetos(salida)).toContain("/GoTo");
+  });
+});
+
+/** Un PDF de una página con un `/AcroForm` con un campo de firma, con valor o vacío. */
+async function pdfConCampoDeFirma(conValor: boolean): Promise<File> {
+  const documento = await PDFDocument.create();
+  documento.addPage([300, 400]);
+  const { context } = documento;
+  const campo = context.obj({ FT: "Sig", T: PDFString.of("Firma") });
+  if (conValor) {
+    campo.set(PDFName.of("V"), context.register(context.obj({ Type: "Sig" })));
+  }
+  documento.catalog.set(
+    PDFName.of("AcroForm"),
+    context.obj({ Fields: [context.register(campo)], SigFlags: 1 }),
+  );
+  const bytes = await documento.save();
+  return new File([bytes as Uint8Array<ArrayBuffer>], "firmado.pdf", {
+    type: "application/pdf",
+  });
+}
+
+describe("firmas digitales al unir", () => {
+  it("si un original tiene una firma, el resultado avisa de que ya no vale", async () => {
+    const resultado = await ejecutarHerramienta(
+      unir,
+      [await pdfConPaginas([100]), await pdfConCampoDeFirma(true)],
+      {},
+    );
+    expect(resultado.aviso).toBe("firma-invalidada");
+  });
+
+  it("sin firmas, el resultado no lleva aviso", async () => {
+    const resultado = await ejecutarHerramienta(
+      unir,
+      [await pdfConPaginas([100]), await pdfConPaginas([200])],
+      {},
+    );
+    expect(resultado.aviso).toBeUndefined();
+  });
+
+  it("un campo de firma vacío no cuenta como firma", async () => {
+    const resultado = await ejecutarHerramienta(
+      unir,
+      [await pdfConCampoDeFirma(false), await pdfConPaginas([100])],
+      {},
+    );
+    expect(resultado.aviso).toBeUndefined();
+  });
+
+  it("el aviso también llega desde el worker", async () => {
+    usarWorkerFalso();
+    const resultado = await ejecutarHerramienta(
+      unir,
+      [await pdfConCampoDeFirma(true), await pdfConPaginas([100])],
+      {},
+    );
+    expect(WorkerFalso.instancias).toHaveLength(1);
+    expect(resultado.aviso).toBe("firma-invalidada");
+  });
+});
+
 describe("formularios al unir", () => {
   it("conserva los campos de todos y renombra los que se llaman igual", async () => {
     const resultado = await ejecutarHerramienta(
