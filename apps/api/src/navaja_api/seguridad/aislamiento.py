@@ -371,11 +371,13 @@ def aislar_proceso(carpeta: str, *, exigir_landlock: bool) -> None:
     lo avisó al arrancar).
 
     Landlock y seccomp solo se aplican al hilo que los llama (y a lo que lance después): con
-    otro hilo vivo, ese seguiría sin encierro. Por eso, si hay más de uno, falla.
+    otro hilo vivo, ese seguiría sin encierro. Por eso, si hay más de uno, falla. Se miran los
+    hilos de Python y también los del sistema (`/proc/self/task`, antes de que Landlock deje de
+    dejar leer `/proc`): una biblioteca nativa puede arrancar hilos que Python no ve.
     """
     if sys.platform != "linux":
         return
-    if threading.active_count() != 1:
+    if threading.active_count() != 1 or len(os.listdir("/proc/self/task")) != 1:
         raise RuntimeError("El aislamiento necesita que el proceso tenga un solo hilo.")
     _prctl(_PR_SET_CHILD_SUBREAPER, 1)
     _prctl(_PR_SET_NO_NEW_PRIVS, 1)

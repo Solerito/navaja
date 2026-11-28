@@ -1,7 +1,9 @@
 """`comprimir` tras la tarea 11: páginas de la entrada frente al resultado y firmas digitales.
 
 Con `subprocess.run` simulado (corre en cualquier equipo), salvo las marcadas con el fixture
-`ghostscript` (se saltan sin `gs`, fallan en la CI).
+`ghostscript` (se saltan sin `gs`, fallan en la CI). Los PDF salen del fixture `pdfs`: con
+`relleno`, pesan más que lo que «comprime» el Ghostscript simulado; con `ajustar`, se les pone
+la firma o el formulario.
 """
 
 import io
@@ -9,6 +11,7 @@ import random
 import subprocess
 import zlib
 from collections.abc import Callable
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -28,22 +31,6 @@ def _guardar(pdf: pikepdf.Pdf) -> bytes:
     return salida.getvalue()
 
 
-def bytes_pdf(
-    paginas: int, *, relleno: int = 0, firma: Callable[[pikepdf.Pdf], None] | None = None
-) -> bytes:
-    """`paginas` páginas en blanco; con `relleno`, un flujo sin usar de ese tamaño (para que
-    pese más que lo que «comprime» el Ghostscript simulado); con `firma`, se aplica al PDF."""
-    with pikepdf.new() as pdf:
-        for _ in range(paginas):
-            pdf.add_blank_page()
-        if relleno:
-            # Aleatorio: pikepdf comprime los flujos al guardar y unos ceros no pesarían nada.
-            pdf.Root.Relleno = pdf.make_stream(random.Random(1).randbytes(relleno))
-        if firma is not None:
-            firma(pdf)
-        return _guardar(pdf)
-
-
 def firma_con_valor(pdf: pikepdf.Pdf) -> None:
     campo = pdf.make_indirect(
         pikepdf.Dictionary(
@@ -55,8 +42,33 @@ def firma_con_valor(pdf: pikepdf.Pdf) -> None:
     pdf.Root.AcroForm = pikepdf.Dictionary(Fields=pikepdf.Array([campo]))
 
 
-def solo_sigflags(pdf: pikepdf.Pdf) -> None:
-    pdf.Root.AcroForm = pikepdf.Dictionary(Fields=pikepdf.Array(), SigFlags=3)
+def sigflags_append_only(pdf: pikepdf.Pdf) -> None:
+    # Bit 2 (AppendOnly): el documento tiene firmas, aunque no se vean en los campos.
+    pdf.Root.AcroForm = pikepdf.Dictionary(Fields=pikepdf.Array(), SigFlags=2)
+
+
+def sigflags_append_only_real(pdf: pikepdf.Pdf) -> None:
+    # Un número real (3.0) en vez de un entero: también cuenta.
+    pdf.Root.AcroForm = pikepdf.Dictionary(Fields=pikepdf.Array(), SigFlags=Decimal("3.0"))
+
+
+def perms_docmdp(pdf: pikepdf.Pdf) -> None:
+    # Firma de certificación: en `/Perms` del catálogo, sin necesidad de formulario.
+    pdf.Root.Perms = pikepdf.Dictionary(
+        DocMDP=pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Sig))
+    )
+
+
+def perms_ur3(pdf: pikepdf.Pdf) -> None:
+    pdf.Root.Perms = pikepdf.Dictionary(
+        UR3=pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Sig))
+    )
+
+
+def campo_vacio_con_sigflags_1(pdf: pikepdf.Pdf) -> None:
+    # Bit 1 (SignaturesExist) solo dice que hay un campo de firma: aquí está sin firmar.
+    campo = pdf.make_indirect(pikepdf.Dictionary(FT=pikepdf.Name.Sig, T=pikepdf.String("s")))
+    pdf.Root.AcroForm = pikepdf.Dictionary(Fields=pikepdf.Array([campo]), SigFlags=1)
 
 
 def firma_heredada(pdf: pikepdf.Pdf) -> None:
@@ -85,8 +97,8 @@ def campos_en_bucle(pdf: pikepdf.Pdf) -> None:
 class _Gs:
     """Sustituye a `subprocess.run`: escribe `salida` donde Ghostscript escribiría."""
 
-    def __init__(self) -> None:
-        self.salida = bytes_pdf(1)
+    def __init__(self, salida: bytes) -> None:
+        self.salida = salida
         self.llamadas = 0
 
     def __call__(self, argumentos: list[str], **_: Any) -> subprocess.CompletedProcess[None]:
@@ -97,8 +109,8 @@ class _Gs:
 
 
 @pytest.fixture
-def gs(monkeypatch: pytest.MonkeyPatch) -> _Gs:
-    falso = _Gs()
+def gs(monkeypatch: pytest.MonkeyPatch, pdfs: Any) -> _Gs:
+    falso = _Gs(pdfs.con_pikepdf(1))
     monkeypatch.setattr(modulo.shutil, "which", lambda nombre: f"/usr/bin/{nombre}")
     monkeypatch.setattr(modulo.subprocess, "run", falso)
     return falso
@@ -114,20 +126,20 @@ def _entrada(tmp_path: Path, datos: bytes) -> Path:
 
 
 def test_mismas_paginas_y_pesa_menos_devuelve_el_comprimido(
-    gs: _Gs, tmp_path: Path, carpeta_trabajo: Path
+    gs: _Gs, tmp_path: Path, carpeta_trabajo: Path, pdfs: Any
 ) -> None:
-    gs.salida = bytes_pdf(3)
-    entrada = _entrada(tmp_path, bytes_pdf(3, relleno=RELLENO))
+    gs.salida = pdfs.con_pikepdf(3)
+    entrada = _entrada(tmp_path, pdfs.con_pikepdf(3, relleno=RELLENO))
     resultado = ejecutar_herramienta(comprimir, [entrada], carpeta_trabajo, {})
     assert (resultado.nombre_sugerido, resultado.aviso) == ("comprimido.pdf", None)
 
 
 @pytest.mark.parametrize("paginas_salida", [1, 2, 4])
 def test_si_el_comprimido_tiene_otras_paginas_devuelve_el_original(
-    paginas_salida: int, gs: _Gs, tmp_path: Path, carpeta_trabajo: Path
+    paginas_salida: int, gs: _Gs, tmp_path: Path, carpeta_trabajo: Path, pdfs: Any
 ) -> None:
-    gs.salida = bytes_pdf(paginas_salida)
-    entrada = _entrada(tmp_path, bytes_pdf(3, relleno=RELLENO))
+    gs.salida = pdfs.con_pikepdf(paginas_salida)
+    entrada = _entrada(tmp_path, pdfs.con_pikepdf(3, relleno=RELLENO))
     resultado = ejecutar_herramienta(comprimir, [entrada], carpeta_trabajo, {})
     assert resultado.aviso == "original-devuelto"
     assert resultado.nombre_sugerido == "original.pdf"
@@ -138,31 +150,27 @@ def test_si_el_comprimido_tiene_otras_paginas_devuelve_el_original(
 @pytest.mark.parametrize(
     "salida",
     [
-        b"%PDF-1.7\n" + b"x" * 500,
-        bytes_pdf(0),
-        b"%PDF-1.7\n%%EOF\n",
+        lambda _: b"%PDF-1.7\n" + b"x" * 500,
+        lambda p: p.con_pikepdf(0),
+        lambda _: b"%PDF-1.7\n%%EOF\n",
     ],
     ids=["basura", "cero-paginas", "solo-fin"],
 )
 def test_si_el_comprimido_no_se_puede_leer_devuelve_el_original(
-    salida: bytes, gs: _Gs, tmp_path: Path, carpeta_trabajo: Path
+    salida: Callable[[Any], bytes], gs: _Gs, tmp_path: Path, carpeta_trabajo: Path, pdfs: Any
 ) -> None:
-    gs.salida = salida
-    entrada = _entrada(tmp_path, bytes_pdf(1, relleno=RELLENO))
+    gs.salida = salida(pdfs)
+    entrada = _entrada(tmp_path, pdfs.con_pikepdf(1, relleno=RELLENO))
     resultado = ejecutar_herramienta(comprimir, [entrada], carpeta_trabajo, {})
     assert resultado.aviso == "original-devuelto"
     assert resultado.ruta.read_bytes() == entrada.read_bytes()
 
 
 def test_si_el_comprimido_sale_cifrado_devuelve_el_original(
-    gs: _Gs, tmp_path: Path, carpeta_trabajo: Path
+    gs: _Gs, tmp_path: Path, carpeta_trabajo: Path, pdfs: Any
 ) -> None:
-    salida = io.BytesIO()
-    with pikepdf.new() as pdf:
-        pdf.add_blank_page()
-        pdf.save(salida, encryption=pikepdf.Encryption(owner="o", user=""))
-    gs.salida = salida.getvalue()
-    entrada = _entrada(tmp_path, bytes_pdf(1, relleno=RELLENO))
+    gs.salida = pdfs.con_pikepdf(1, encryption=pikepdf.Encryption(owner="o", user=""))
+    entrada = _entrada(tmp_path, pdfs.con_pikepdf(1, relleno=RELLENO))
     resultado = ejecutar_herramienta(comprimir, [entrada], carpeta_trabajo, {})
     assert resultado.aviso == "original-devuelto"
 
@@ -171,32 +179,45 @@ def test_si_el_comprimido_sale_cifrado_devuelve_el_original(
 
 
 @pytest.mark.parametrize(
-    "firma", [firma_con_valor, solo_sigflags, firma_heredada], ids=lambda f: f.__name__
+    "firma",
+    [
+        firma_con_valor,
+        sigflags_append_only,
+        sigflags_append_only_real,
+        perms_docmdp,
+        perms_ur3,
+        firma_heredada,
+    ],
+    ids=lambda f: f.__name__,
 )
 def test_si_tenia_firma_y_se_devuelve_el_comprimido_avisa(
-    firma: Callable[[pikepdf.Pdf], None], gs: _Gs, tmp_path: Path, carpeta_trabajo: Path
+    firma: Callable[[pikepdf.Pdf], None], gs: _Gs, tmp_path: Path, carpeta_trabajo: Path, pdfs: Any
 ) -> None:
-    entrada = _entrada(tmp_path, bytes_pdf(1, relleno=RELLENO, firma=firma))
+    entrada = _entrada(tmp_path, pdfs.con_pikepdf(1, relleno=RELLENO, ajustar=firma))
     resultado = ejecutar_herramienta(comprimir, [entrada], carpeta_trabajo, {})
     assert resultado.nombre_sugerido == "comprimido.pdf"
     assert resultado.aviso == "firma-invalidada"
 
 
-@pytest.mark.parametrize("firma", [campo_de_firma_vacio, campos_en_bucle], ids=lambda f: f.__name__)
+@pytest.mark.parametrize(
+    "firma",
+    [campo_de_firma_vacio, campo_vacio_con_sigflags_1, campos_en_bucle],
+    ids=lambda f: f.__name__,
+)
 def test_sin_firma_con_valor_no_avisa(
-    firma: Callable[[pikepdf.Pdf], None], gs: _Gs, tmp_path: Path, carpeta_trabajo: Path
+    firma: Callable[[pikepdf.Pdf], None], gs: _Gs, tmp_path: Path, carpeta_trabajo: Path, pdfs: Any
 ) -> None:
-    entrada = _entrada(tmp_path, bytes_pdf(1, relleno=RELLENO, firma=firma))
+    entrada = _entrada(tmp_path, pdfs.con_pikepdf(1, relleno=RELLENO, ajustar=firma))
     resultado = ejecutar_herramienta(comprimir, [entrada], carpeta_trabajo, {})
     assert resultado.aviso is None
 
 
 def test_si_tenia_firma_y_se_devuelve_el_original_el_aviso_es_original_devuelto(
-    gs: _Gs, tmp_path: Path, carpeta_trabajo: Path
+    gs: _Gs, tmp_path: Path, carpeta_trabajo: Path, pdfs: Any
 ) -> None:
     # El original sale intacto: la firma sigue valiendo.
-    gs.salida = bytes_pdf(2)
-    datos = bytes_pdf(1, relleno=RELLENO, firma=firma_con_valor)
+    gs.salida = pdfs.con_pikepdf(2)
+    datos = pdfs.con_pikepdf(1, relleno=RELLENO, ajustar=firma_con_valor)
     entrada = _entrada(tmp_path, datos)
     resultado = ejecutar_herramienta(comprimir, [entrada], carpeta_trabajo, {})
     assert resultado.aviso == "original-devuelto"
@@ -204,27 +225,59 @@ def test_si_tenia_firma_y_se_devuelve_el_original_el_aviso_es_original_devuelto(
 
 
 def test_si_tenia_firma_y_no_pesa_menos_el_aviso_es_original_devuelto(
-    gs: _Gs, tmp_path: Path, carpeta_trabajo: Path
+    gs: _Gs, tmp_path: Path, carpeta_trabajo: Path, pdfs: Any
 ) -> None:
-    datos = bytes_pdf(1, firma=firma_con_valor)
-    gs.salida = bytes_pdf(1, relleno=RELLENO)
+    datos = pdfs.con_pikepdf(1, ajustar=firma_con_valor)
+    gs.salida = pdfs.con_pikepdf(1, relleno=RELLENO)
     resultado = ejecutar_herramienta(comprimir, [_entrada(tmp_path, datos)], carpeta_trabajo, {})
     assert resultado.aviso == "original-devuelto"
 
 
-def test_tiene_firma_no_se_cuelga_con_campos_en_bucle(tmp_path: Path) -> None:
-    with pikepdf.open(io.BytesIO(bytes_pdf(1, firma=campos_en_bucle))) as pdf:
+def test_tiene_firma_no_se_cuelga_con_campos_en_bucle(pdfs: Any) -> None:
+    with pikepdf.open(io.BytesIO(pdfs.con_pikepdf(1, ajustar=campos_en_bucle))) as pdf:
         assert modulo.tiene_firma(pdf) is False
 
 
-def test_un_protegido_no_llega_a_ghostscript(
-    gs: _Gs, tmp_path: Path, carpeta_trabajo: Path
-) -> None:
-    salida = io.BytesIO()
+def _con_campos(pdf: pikepdf.Pdf, *, firmado_primero: bool, campos_de_texto: int) -> None:
+    texto = [pikepdf.Dictionary(FT=pikepdf.Name.Tx, V=pikepdf.String("x"))] * campos_de_texto
+    firmado = [pikepdf.Dictionary(FT=pikepdf.Name.Sig, V=pikepdf.Dictionary())]
+    campos = firmado + texto if firmado_primero else texto
+    pdf.Root.AcroForm = pikepdf.Dictionary(Fields=pikepdf.Array(campos))
+
+
+def test_una_firma_delante_de_mas_campos_que_el_tope_avisa() -> None:
+    # Se recorren desde el final: antes, el tope se alcanzaba con los de texto y la firma del
+    # principio no se veía.
     with pikepdf.new() as pdf:
-        pdf.add_blank_page()
-        pdf.save(salida, encryption=pikepdf.Encryption(owner="o", user=""))
-    entrada = _entrada(tmp_path, salida.getvalue())
+        _con_campos(pdf, firmado_primero=True, campos_de_texto=modulo.MAXIMO_CAMPOS + 50)
+        assert modulo.tiene_firma(pdf) is True
+
+
+@pytest.mark.parametrize(("campos", "firmado"), [(10, False), (11, True)])
+def test_al_pasar_del_tope_de_campos_se_da_por_firmado(
+    campos: int, firmado: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Mejor un aviso de más que perder una firma sin decirlo.
+    monkeypatch.setattr(modulo, "MAXIMO_CAMPOS", 10)
+    with pikepdf.new() as pdf:
+        _con_campos(pdf, firmado_primero=False, campos_de_texto=campos)
+        assert modulo.tiene_firma(pdf) is firmado
+
+
+def test_el_tope_cuenta_tambien_los_hijos(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(modulo, "MAXIMO_CAMPOS", 10)
+    with pikepdf.new() as pdf:
+        hijos = [pikepdf.Dictionary(V=pikepdf.String("x"))] * 10
+        padre = pikepdf.Dictionary(FT=pikepdf.Name.Tx, Kids=pikepdf.Array(hijos))
+        pdf.Root.AcroForm = pikepdf.Dictionary(Fields=pikepdf.Array([padre]))
+        assert modulo.tiene_firma(pdf) is True
+
+
+def test_un_protegido_no_llega_a_ghostscript(
+    gs: _Gs, tmp_path: Path, carpeta_trabajo: Path, pdfs: Any
+) -> None:
+    datos = pdfs.con_pikepdf(1, encryption=pikepdf.Encryption(owner="o", user=""))
+    entrada = _entrada(tmp_path, datos)
     with pytest.raises(ErrorHerramienta) as error:
         ejecutar_herramienta(comprimir, [entrada], carpeta_trabajo, {})
     assert error.value.codigo == "pdf-protegido"

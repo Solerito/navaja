@@ -32,6 +32,7 @@ import os
 import shutil
 import signal
 import subprocess
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
@@ -63,8 +64,10 @@ _MUERTO_POR_TAMANO = -getattr(signal, "SIGXFSZ", 25)
 # Nombres fijos en la carpeta del trabajo; la descarga lleva el nombre sugerido.
 NOMBRE_SALIDA = "comprimido.pdf"
 NOMBRE_ORIGINAL = "original.pdf"
-# Tope de nodos del árbol de campos del formulario que se recorren buscando una firma.
+# Tope de nodos del árbol de campos del formulario que se meten para buscar una firma.
 MAXIMO_CAMPOS = 100_000
+# Bit 2 de `SigFlags` en `/AcroForm` (AppendOnly).
+_APPEND_ONLY = 2
 
 
 class Opciones(BaseModel):
@@ -103,25 +106,54 @@ def _es_pdf(ruta: Path) -> bool:
 
 
 def tiene_firma(pdf: pikepdf.Pdf) -> bool:
-    """Si el PDF tiene una firma digital: `SigFlags` en `/AcroForm`, o un campo de tipo `/Sig`
-    (también heredado del campo padre) con valor (`/V`)."""
+    """Si el PDF tiene una firma digital que se perdería al reescribirlo.
+
+    Cuenta como firmado: un `/Perms` en el catálogo con `/DocMDP` o `/UR3` (firma de
+    certificación o de derechos de uso), el bit 2 de `SigFlags` (AppendOnly: el documento tiene
+    firmas y solo admite añadir al final) o un campo de tipo `/Sig` (también heredado del campo
+    padre) con valor (`/V`). El bit 1 de `SigFlags` (SignaturesExist) no basta: solo dice que hay
+    un campo de firma, firmado o no (PDF 32000-1, tabla 219).
+    """
+    permisos = pdf.Root.get("/Perms")
+    if isinstance(permisos, pikepdf.Dictionary) and any(
+        clave in permisos for clave in ("/DocMDP", "/UR3")
+    ):
+        return True
     formulario = pdf.Root.get("/AcroForm")
     if not isinstance(formulario, pikepdf.Dictionary):
         return False
     banderas = formulario.get("/SigFlags")
-    if isinstance(banderas, int) and banderas != 0:
+    # pikepdf da los enteros como `int` y los reales como `Decimal`; `bool` no cuenta.
+    if (
+        isinstance(banderas, int | Decimal)
+        and not isinstance(banderas, bool)
+        and int(banderas) & _APPEND_ONLY
+    ):
         return True
     campos = formulario.get("/Fields")
     if not isinstance(campos, pikepdf.Array):
         return False
     firma = pikepdf.Name("/Sig")
-    pendientes: list[tuple[object, object]] = [(campo, None) for campo in campos]
-    vistos: set[tuple[int, int]] = set()
-    recorridos = 0
+    pendientes: list[tuple[object, object]] = []
+    metidos = 0
+
+    def meter(hijos: pikepdf.Array, tipo: object) -> bool:
+        """Mete los hijos en `pendientes`; `False` si con ellos se pasa de `MAXIMO_CAMPOS`."""
+        nonlocal metidos
+        metidos += len(hijos)
+        if metidos > MAXIMO_CAMPOS:
+            return False
+        pendientes.extend((hijo, tipo) for hijo in hijos)
+        return True
+
     # Iterativo, con los objetos ya vistos y un tope: un PDF puede traer ciclos en `/Kids`.
-    while pendientes and recorridos < MAXIMO_CAMPOS:
+    # Si el formulario no cabe en el tope, se da por firmado: mejor un aviso de más que perder
+    # una firma sin decirlo.
+    if not meter(campos, None):
+        return True
+    vistos: set[tuple[int, int]] = set()
+    while pendientes:
         campo, tipo_heredado = pendientes.pop()
-        recorridos += 1
         if not isinstance(campo, pikepdf.Dictionary):
             continue
         if campo.is_indirect:
@@ -132,8 +164,8 @@ def tiene_firma(pdf: pikepdf.Pdf) -> bool:
         if tipo == firma and "/V" in campo:
             return True
         hijos = campo.get("/Kids")
-        if isinstance(hijos, pikepdf.Array):
-            pendientes.extend((hijo, tipo) for hijo in hijos)
+        if isinstance(hijos, pikepdf.Array) and not meter(hijos, tipo):
+            return True
     return False
 
 

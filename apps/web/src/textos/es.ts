@@ -5,14 +5,6 @@ import type {
   EtapaServidor,
 } from "@/herramientas/tipos";
 
-/** Lo que hay que hacer con cada error. */
-const consejos = {
-  protegido:
-    "Ábrelo con la contraseña, guarda una copia sin ella (por ejemplo, con «Imprimir» y «Guardar como PDF») y vuelve a intentarlo con esa copia.",
-  danado:
-    "Prueba a abrirlo y guardarlo de nuevo como PDF, o vuelve a empezar sin él.",
-} as const;
-
 /**
  * Todos los textos visibles de la interfaz, en español.
  * Ningún componente escribe texto directamente: lo toma de aquí.
@@ -135,7 +127,7 @@ export const textos = {
       titulo: "Nivel de compresión",
       /** Lo que conviene saber antes de subir; `paginas` es el máximo de la ficha. */
       antesDeSubir: (paginas: number) =>
-        `No admite PDF protegidos con contraseña ni de más de ${paginas} páginas. Si tu PDF tiene una firma digital, en el comprimido deja de ser válida.`,
+        `No admite PDF protegidos con contraseña o con restricciones (de impresión, copia o edición) ni de más de ${paginas} páginas. Si tu PDF tiene una firma digital, en el comprimido deja de ser válida.`,
       niveles: {
         baja: {
           nombre: "Baja",
@@ -165,8 +157,10 @@ export const textos = {
       "Uno de los archivos supera el tamaño máximo permitido.",
     "demasiadas-paginas":
       "Entre todos los archivos hay más páginas de las que admite esta herramienta.",
-    "pdf-protegido": `Uno de los PDF está protegido con contraseña. ${consejos.protegido}`,
-    "pdf-danado": `Uno de los archivos está dañado o no es un PDF válido. ${consejos.danado}`,
+    "pdf-protegido":
+      "Uno de los PDF está protegido con contraseña o con restricciones (de impresión, copia o edición). Quítale la protección con el programa con el que se protegió, o pide una copia sin ella a quien te lo envió, y vuelve a intentarlo.",
+    "pdf-danado":
+      "Uno de los archivos está dañado o no es un PDF válido. Prueba a abrirlo y guardarlo de nuevo como PDF.",
     "sin-paginas": "Los archivos elegidos no tienen ninguna página.",
     "opciones-no-validas":
       "Las opciones elegidas no son válidas para esta herramienta.",

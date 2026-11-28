@@ -10,6 +10,7 @@ import logging
 import random
 import time
 import zlib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -25,14 +26,9 @@ PDF = {"Content-Type": "application/pdf"}
 MARCA = "contenido-reservado-ñ-3390"
 
 
-def bytes_pdf(paginas: int, **guardar: Any) -> bytes:
-    salida = io.BytesIO()
-    with pikepdf.new() as pdf:
-        for _ in range(paginas):
-            pdf.add_blank_page()
-        pdf.docinfo.Title = MARCA
-        pdf.save(salida, **guardar)
-    return salida.getvalue()
+def bytes_pdf(pdfs: Any, paginas: int, **guardar: Any) -> bytes:
+    """Con el fixture `pdfs`: `paginas` páginas en blanco y la marca en el título."""
+    return pdfs.con_pikepdf(paginas, titulo=MARCA, **guardar)
 
 
 def _app(tmp_path: Path) -> TestClient:
@@ -57,8 +53,8 @@ def _esperar_fin(cliente: TestClient, id_trabajo: str) -> dict[str, Any]:
     raise AssertionError("El trabajo no terminó a tiempo")
 
 
-def test_un_pdf_valido_se_sube_y_se_descarga(tmp_path: Path) -> None:
-    datos = bytes_pdf(3)
+def test_un_pdf_valido_se_sube_y_se_descarga(tmp_path: Path, pdfs: Any) -> None:
+    datos = bytes_pdf(pdfs, 3)
     with _app(tmp_path) as cliente:
         id_trabajo = _crear(cliente, "ejemplo-servidor", datos)
         estado = _esperar_fin(cliente, id_trabajo)
@@ -68,23 +64,24 @@ def test_un_pdf_valido_se_sube_y_se_descarga(tmp_path: Path) -> None:
     assert descarga.content == datos
 
 
-ERRORES = {
+# Cada caso recibe el fixture `pdfs`.
+ERRORES: dict[str, tuple[Callable[[Any], bytes], str]] = {
     "contrasena-de-apertura": (
-        lambda: bytes_pdf(1, encryption=pikepdf.Encryption(owner="o", user="u")),
+        lambda p: bytes_pdf(p, 1, encryption=pikepdf.Encryption(owner="o", user="u")),
         "pdf-protegido",
     ),
     "solo-propietario": (
-        lambda: bytes_pdf(1, encryption=pikepdf.Encryption(owner="o", user="")),
+        lambda p: bytes_pdf(p, 1, encryption=pikepdf.Encryption(owner="o", user="")),
         "pdf-protegido",
     ),
-    "danado": (lambda: b"%PDF-1.7\n" + MARCA.encode() * 200, "pdf-danado"),
-    "truncado": (lambda: bytes_pdf(2)[:60], "pdf-danado"),
+    "danado": (lambda _: b"%PDF-1.7\n" + MARCA.encode() * 200, "pdf-danado"),
+    "truncado": (lambda p: bytes_pdf(p, 2)[:60], "pdf-danado"),
     "demasiadas-paginas": (
-        lambda: bytes_pdf(comprimir.ficha.limites.paginas_maximas + 1),
+        lambda p: bytes_pdf(p, comprimir.ficha.limites.paginas_maximas + 1),
         "demasiadas-paginas",
     ),
-    "sin-paginas": (lambda: bytes_pdf(0), "sin-paginas"),
-    "exe-renombrado": (lambda: b"MZ\x90\x00" + MARCA.encode() + b"\x00" * 400, "no-es-pdf"),
+    "sin-paginas": (lambda p: bytes_pdf(p, 0), "sin-paginas"),
+    "exe-renombrado": (lambda _: b"MZ\x90\x00" + MARCA.encode() + b"\x00" * 400, "no-es-pdf"),
 }
 
 
@@ -96,12 +93,13 @@ def test_cada_entrada_mala_acaba_con_su_codigo_en_el_estado(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
     capfd: pytest.CaptureFixture[str],
+    pdfs: Any,
 ) -> None:
     # La validación es común: falla igual en `comprimir` (antes de lanzar Ghostscript, así que
     # no hace falta tenerlo) que en la herramienta de ejemplo.
     fabricar, codigo = ERRORES[caso]
     with caplog.at_level(logging.DEBUG), _app(tmp_path) as cliente:
-        id_trabajo = _crear(cliente, herramienta, fabricar())
+        id_trabajo = _crear(cliente, herramienta, fabricar(pdfs))
         estado = _esperar_fin(cliente, id_trabajo)
         assert (estado["estado"], estado["codigo"]) == ("error", codigo)
         # El trabajo con error se queda sin archivos y no hay nada que descargar.
