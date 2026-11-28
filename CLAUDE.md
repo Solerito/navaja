@@ -11,8 +11,9 @@ El diseño y sus motivos están en `docs/arquitectura.md`; las tareas, en `docs/
 - Cada herramienta es una carpeta que cumple un contrato común y se apunta en un registro. Añadir o quitar una no toca las demás.
 
 ## Reglas de trabajo
-- Ramas: una por tarea, `tarea/NN-nombre`. El coordinador (la sesión principal de Claude) hace los commits, sube la rama y abre el pull request contra `main`. Los subagentes no hacen commit ni push.
-- `main` solo cambia fusionando un pull request, y lo fusiona Unai. Nunca se hace push directo a `main` ni push forzado.
+- Ramas: una por tarea, `tarea/NN-nombre`. El coordinador (la sesión principal de Claude) hace los commits, sube la rama, abre el pull request contra `main` y, con todos los checks de la CI en verde, lo fusiona (`gh pr merge --merge`) y borra la rama en GitHub. También atiende y fusiona los de Dependabot. Los subagentes no hacen commit ni push.
+- `main` solo cambia fusionando un pull request. Nunca se hace push directo a `main` ni push forzado: una rama ya subida que choca con `main` se pone al día con un merge de `main`, no con rebase.
+- Al terminar cada tarea (fusionada), el coordinador para y no empieza la siguiente: Unai limpia la conversación entre tareas.
 - Cada pull request explica qué se ha hecho, cómo probarlo a mano y qué queda abierto.
 - Una dependencia que no esté en el plan no se añade sin preguntarle a Unai.
 - Nada que toque el homelab o secretos sin que Unai lo lance o lo apruebe.
@@ -34,7 +35,7 @@ En el README, la web y cualquier archivo del repo no aparecen datos personales d
 Están en `.claude/skills/` y se instalaron tras leer todos sus archivos y consultar las auditorías de skills.sh. Antes de instalar otra, se repite esa revisión completa: fuente y auditorías, lectura de todos los archivos sin ejecutar nada, y descarte ante cualquier señal rara. `skills-lock.json` guarda de dónde viene cada una.
 
 ## Subagentes
-En `.claude/agents/`: `implementador`, `revisor`, `probador`, `guardian` y `documentador`. Flujo de cada tarea: implementador → revisor y probador en paralelo (y guardián si toca servidor, Docker o datos) → correcciones (dos rondas como máximo) → documentador → comprobación completa, commit, push de la rama y pull request → Unai revisa y fusiona el pull request.
+En `.claude/agents/`: `implementador`, `revisor`, `probador`, `guardian` y `documentador`. Flujo de cada tarea: implementador → revisor y probador en paralelo (y guardián si toca servidor, Docker o datos) → correcciones (dos rondas como máximo) → documentador → comprobación completa, commit, push de la rama y pull request → con la CI en verde, el coordinador lo fusiona y borra la rama → parar hasta la siguiente tarea.
 
 ## Comandos
 Web, desde `apps/web` (Node 24 o superior):

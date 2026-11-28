@@ -29,8 +29,8 @@ Se cierra cuando: `docker compose up` levanta los tres contenedores sanos, la we
 | N.º | Tarea | Horas | Estado |
 |---|---|---|---|
 | 09 | Sistema de trabajos: cola, estados, temporales en memoria, borrado automático, rutas de la API | 6 | fusionada (#6) |
-| 10 | Compresión con Ghostscript en tres niveles; si el resultado pesa más, se devuelve el original y se avisa | 4 | fusionada (#6); el arreglo de la CI, en revisión (#9) |
-| 11 | Validación de entrada (PDF de verdad, páginas, protegido) y pruebas de integración | 3 | en revisión (#10) |
+| 10 | Compresión con Ghostscript en tres niveles; si el resultado pesa más, se devuelve el original y se avisa | 4 | fusionada (#6 y #9) |
+| 11 | Validación de entrada (PDF de verdad, páginas, protegido) y pruebas de integración | 3 | fusionada (#10) |
 
 ## Fase 1c: PDF a Markdown, modo Rápido
 
@@ -87,10 +87,10 @@ Sin tarea asignada:
 - Los registros de acceso de uvicorn escriben la ruta completa, que lleva el id del trabajo (la llave de su resultado). En la imagen van desactivados con `--no-access-log`, pero ninguna prueba lo fija; el servidor de desarrollo los sigue escribiendo.
 
 Para cerrar la fase 0 (en el equipo de desarrollo no hay Docker; los contenedores solo se han levantado en la CI):
-- Que los tres contenedores arranquen sanos; la web cargue en http://127.0.0.1:8080; el Caddyfile sea válido; con `web` o `api` parados salga la página de error en español (con GET, HEAD y POST); una ruta de más de 512 caracteres dé 414, y `/_next/image` dé 404. Lo comprueba la CI en cada pull request (job Contenedores) con `.github/scripts/comprobar-contenedores.sh`, y pasa en los pull requests #9 y #10. Falta que la CI salga en verde en `main`: tras fusionar el #6 falló el job API, y lo arregla el #9. En una máquina con Docker se puede lanzar el mismo script tras `docker compose up --build --wait` desde `infra/`.
+- Que los tres contenedores arranquen sanos; la web cargue en http://127.0.0.1:8080; el Caddyfile sea válido; con `web` o `api` parados salga la página de error en español (con GET, HEAD y POST); una ruta de más de 512 caracteres dé 414, y `/_next/image` dé 404. Lo comprueba la CI en cada pull request (job Contenedores) con `.github/scripts/comprobar-contenedores.sh`, y pasa en los pull requests #9 y #10. Tras fusionar el #6 falló el job API en `main`; lo arregló el #9. En una máquina con Docker se puede lanzar el mismo script tras `docker compose up --build --wait` desde `infra/`.
 
 Para después de la tarea 06 (CI):
-- La construcción de las imágenes y el script de los contenedores ya corren en la CI. La publicación en GHCR aún no se ha hecho nunca: en el primer push a `main` (al fusionar el #6) falló el job API y no se llegó a publicar. Se comprobará al fusionar el #9.
+- La construcción de las imágenes y el script de los contenedores ya corren en la CI. La publicación en GHCR aún no se ha hecho nunca: en el primer push a `main` (al fusionar el #6) falló el job API y no se llegó a publicar. Se comprueba con el push a `main` del #9.
 - Visibilidad de los paquetes de GHCR. Nacen privados. Recomendación: hacerlos públicos tras la primera publicación, para que el servidor descargue las imágenes sin guardar ningún secreto.
 - Reglas de la rama `main` en GitHub: exigir pull request y que pasen los checks Web, API y Contenedores; bloquear el push forzado; y activar «Require approval for all external contributors» para que la CI no corra sin permiso con pull requests de desconocidos.
 - Decidir si se añaden npm y uv a Dependabot. Hoy solo vigila las imágenes base, la imagen de Caddy y las acciones.
