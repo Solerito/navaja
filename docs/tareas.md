@@ -2,7 +2,7 @@
 
 Una rama y un pull request por tarea (`tarea/NN-nombre`). Las horas son una estimación de trabajo equivalente de una persona. El diseño está en `docs/arquitectura.md`.
 
-Estados: pendiente, en curso, en revisión (pull request abierto), fusionada, aparcada (a medias en su rama, sin pull request).
+Estados: pendiente, en curso, en revisión (pull request abierto), fusionada, sin integrar (hecha y subida en su rama, sin pull request), aparcada (a medias en su rama, sin pull request).
 
 ## Fase 0: cimientos
 
@@ -12,8 +12,8 @@ Estados: pendiente, en curso, en revisión (pull request abierto), fusionada, ap
 | 02 | Estructura del repo, Biome, Ruff, Vitest, pytest, licencia AGPL | 3 | fusionada |
 | 03 | Contrato y registro de herramientas en web y servidor, con una herramienta de ejemplo que pasa las pruebas de contrato | 4 | fusionada |
 | 04 | Interfaz base: inicio con tarjetas, página genérica de herramienta, zona de subida, etiquetas de privacidad, textos en `es.ts`, móvil primero | 5 | fusionada |
-| 05 | Docker: Dockerfiles, compose con Caddy, comprobaciones de salud, usuario sin privilegios | 3 | en revisión |
-| 06 | CI en GitHub Actions: lint, tipos, pruebas y construcción de imágenes | 2 | en revisión |
+| 05 | Docker: Dockerfiles, compose con Caddy, comprobaciones de salud, usuario sin privilegios | 3 | fusionada (#5) |
+| 06 | CI en GitHub Actions: lint, tipos, pruebas y construcción de imágenes | 2 | fusionada (#6) |
 
 Se cierra cuando: `docker compose up` levanta los tres contenedores sanos, la web carga en local, la herramienta de ejemplo pasa las pruebas de contrato y la CI sale en verde.
 
@@ -21,16 +21,16 @@ Se cierra cuando: `docker compose up` levanta los tres contenedores sanos, la we
 
 | N.º | Tarea | Horas | Estado |
 |---|---|---|---|
-| 07 | Unir en el navegador dentro de un worker, con miniaturas y reordenar arrastrando (también táctil) | 7 | pendiente |
-| 08 | Errores claros (PDF protegido, archivo roto, demasiado grande para el móvil) y pruebas | 4 | pendiente |
+| 07 | Unir en el navegador dentro de un worker, con miniaturas y reordenar arrastrando (también táctil) | 7 | sin integrar |
+| 08 | Errores claros (PDF protegido, archivo roto, demasiado grande para el móvil) y pruebas | 4 | sin integrar |
 
 ## Fase 1b: comprimir
 
 | N.º | Tarea | Horas | Estado |
 |---|---|---|---|
-| 09 | Sistema de trabajos: cola, estados, temporales en memoria, borrado automático, rutas de la API | 6 | en revisión |
-| 10 | Compresión con Ghostscript en tres niveles; si el resultado pesa más, se devuelve el original y se avisa | 4 | en revisión |
-| 11 | Validación de entrada (PDF de verdad, páginas, protegido) y pruebas de integración | 3 | pendiente |
+| 09 | Sistema de trabajos: cola, estados, temporales en memoria, borrado automático, rutas de la API | 6 | fusionada (#6) |
+| 10 | Compresión con Ghostscript en tres niveles; si el resultado pesa más, se devuelve el original y se avisa | 4 | fusionada (#6); el arreglo de la CI, en revisión (#9) |
+| 11 | Validación de entrada (PDF de verdad, páginas, protegido) y pruebas de integración | 3 | en revisión (#10) |
 
 ## Fase 1c: PDF a Markdown, modo Rápido
 
@@ -86,11 +86,11 @@ Sin tarea asignada:
 - Opcional: borrar npm, npx y corepack de la imagen final de la web, que no los usa.
 - Los registros de acceso de uvicorn escriben la ruta completa, que lleva el id del trabajo (la llave de su resultado). En la imagen van desactivados con `--no-access-log`, pero ninguna prueba lo fija; el servidor de desarrollo los sigue escribiendo.
 
-Para cerrar la fase 0 (los contenedores aún no se han construido ni levantado: en el equipo de desarrollo no hay Docker):
-- Que los tres contenedores arranquen sanos; la web cargue en http://127.0.0.1:8080; el Caddyfile sea válido; con `web` o `api` parados salga la página de error en español (con GET, HEAD y POST); una ruta de más de 512 caracteres dé 414, y `/_next/image` dé 404. Ahora lo comprueba la CI en cada pull request (job Contenedores) con `.github/scripts/comprobar-contenedores.sh`. En una máquina con Docker se puede lanzar el mismo script tras `docker compose up --build --wait` desde `infra/`.
+Para cerrar la fase 0 (en el equipo de desarrollo no hay Docker; los contenedores solo se han levantado en la CI):
+- Que los tres contenedores arranquen sanos; la web cargue en http://127.0.0.1:8080; el Caddyfile sea válido; con `web` o `api` parados salga la página de error en español (con GET, HEAD y POST); una ruta de más de 512 caracteres dé 414, y `/_next/image` dé 404. Lo comprueba la CI en cada pull request (job Contenedores) con `.github/scripts/comprobar-contenedores.sh`, y pasa en los pull requests #9 y #10. Falta que la CI salga en verde en `main`: tras fusionar el #6 falló el job API, y lo arregla el #9. En una máquina con Docker se puede lanzar el mismo script tras `docker compose up --build --wait` desde `infra/`.
 
 Para después de la tarea 06 (CI):
-- Todo lo de Docker y GHCR se comprobará por primera vez cuando corra la CI: la construcción de las imágenes, el script de los contenedores y la publicación en GHCR (el primer push a `main`).
+- La construcción de las imágenes y el script de los contenedores ya corren en la CI. La publicación en GHCR aún no se ha hecho nunca: en el primer push a `main` (al fusionar el #6) falló el job API y no se llegó a publicar. Se comprobará al fusionar el #9.
 - Visibilidad de los paquetes de GHCR. Nacen privados. Recomendación: hacerlos públicos tras la primera publicación, para que el servidor descargue las imágenes sin guardar ningún secreto.
 - Reglas de la rama `main` en GitHub: exigir pull request y que pasen los checks Web, API y Contenedores; bloquear el push forzado; y activar «Require approval for all external contributors» para que la CI no corra sin permiso con pull requests de desconocidos.
 - Decidir si se añaden npm y uv a Dependabot. Hoy solo vigila las imágenes base, la imagen de Caddy y las acciones.
@@ -101,11 +101,17 @@ Para las tareas 07 y 09 (primeras herramientas):
 - `FlujoHerramienta` importa el registro en el navegador. Cada herramienta debe cargar sus dependencias pesadas con `await import(...)` dentro de `ejecutar`, para que no lleguen a todas las páginas.
 
 Para las tareas 07 y 08 (unir en el navegador y sus errores):
+- Están hechas y subidas en `tarea/07-unir` y `tarea/08-errores-unir`, sin pull request. Parten de la tarea 06 y chocan con `main` (que ya tiene las tareas 09 y 10): hay que integrarlas sobre `main` y abrir su pull request.
 - La validación del servidor (tarea 11) suma las páginas entre todos los archivos y rechaza con `demasiadas-paginas` si pasan de `paginasMaximas`. La web aún no cuenta páginas: cuando lo haga, debe sumarlas igual, entre todos los archivos, para que el límite sea el mismo en los dos lados.
 
 Para la tarea 11 (validación) y la fase 2 (herramientas de servidor):
-- Hecho en la tarea 11: la validación común abre cada PDF con pikepdf dentro del proceso del trabajo y rechaza los dañados (`pdf-danado`), los cifrados de cualquier forma, también solo con contraseña de propietario (`pdf-protegido`), los que no tienen páginas (`sin-paginas`) y los que pasan del límite sumando todos los archivos (`demasiadas-paginas`). `comprimir` compara las páginas de la entrada y del resultado (si no coinciden o el resultado no se puede abrir, devuelve el original con `original-devuelto`) y, si la entrada tenía una firma digital y se devuelve el comprimido, avisa con `firma-invalidada`. La página de `comprimir` lo dice antes de subir.
-- Queda de la tarea 11: la bitácora sigue escribiendo las páginas como `-`, porque el proceso del trabajo no las devuelve al servidor. Un PDF con un cifrado que qpdf no conoce (por ejemplo, con certificado, `/Adobe.PubSec`) sale como `pdf-danado`, no como `pdf-protegido`. El texto de `pdf-protegido` y el aviso de `comprimir` antes de subir cubren los dos casos que se rechazan: con contraseña de apertura y solo con restricciones (de impresión, copia o edición).
+- Hecho en la tarea 11: la validación común abre cada PDF con pikepdf dentro del proceso del trabajo y rechaza los dañados (`pdf-danado`), los cifrados de cualquier forma, también solo con contraseña de propietario (`pdf-protegido`, ver `docs/decisiones/0007-rechazar-cualquier-pdf-cifrado.md`), los que no tienen páginas (`sin-paginas`) y los que pasan del límite sumando todos los archivos (`demasiadas-paginas`). Las páginas se cuentan con un recorrido propio y con tope antes de `len(pdf.pages)`, contra un árbol con una misma página repetida millones de veces. `comprimir` compara las páginas de la entrada y del resultado (si no coinciden o el resultado no se puede abrir, devuelve el original con `original-devuelto`) y, si la entrada tenía una firma digital y se devuelve el comprimido, avisa con `firma-invalidada`. La página de `comprimir` lo dice antes de subir. `aislar_proceso` cuenta también los hilos del sistema (`/proc/self/task`), no solo los de Python. Queda levantada la condición de no desplegar `comprimir` sin esta tarea.
+- Queda de la tarea 11:
+  - La bitácora sigue escribiendo las páginas como `-`: se cuentan en el proceso del trabajo, que no las devuelve al servidor.
+  - Un PDF con un cifrado que qpdf no conoce (por ejemplo, con certificado, `/Adobe.PubSec`) sale como `pdf-danado`, no como `pdf-protegido`.
+  - `firma-invalidada` solo mira `/Perms`, `SigFlags` y el árbol de campos del formulario (`/AcroForm` → `/Fields`). Una firma cuyo widget solo está en las anotaciones de una página (`/Annots`), sin colgar de `/Fields`, no se detecta y el comprimido sale sin aviso.
+  - `comprimir` abre la entrada dos veces con pikepdf: una en la validación común y otra para contar sus páginas y buscar la firma. Se podría pasar a la herramienta lo que ya ha leído la validación.
+  - pikepdf trae Pillow y lxml como dependencias: más parsers en C dentro de la imagen, aunque Navaja no los usa directamente y los PDF solo se abren dentro del proceso aislado. Dependabot no vigila hoy las dependencias de uv (ver «Para después de la tarea 06»): conviene añadirlo para recibir sus parches de seguridad.
 - El proceso de cada trabajo es `daemon=True`, y un proceso así no puede crear procesos de `multiprocessing`. OCRmyPDF los usa (fase 2): habrá que lanzarlo con `subprocess` o cambiar cómo se crea el proceso.
 - Las herramientas lanzan los programas con `subprocess`, con stdout y stderr a `DEVNULL` (como `comprimir`) y un entorno propio sin variables del servidor. Cada herramienta declara en `programas` los que lanza: sin ellos, sus pruebas se saltan fuera de la CI y fallan dentro.
 - El presupuesto de bytes de la carpeta de trabajos cuenta la subida y el resultado, pero no lo que escribe un trabajo mientras se procesa (los temporales de Ghostscript y, un momento, la entrada y el comprimido a la vez). Hoy queda el margen del tmpfs (512 MiB para un presupuesto de 448 MiB); si no basta, hay que contarlos.
