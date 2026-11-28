@@ -54,6 +54,13 @@ def bytes_de_pdf(tamano: int | None = None) -> bytes:
 
 
 @pytest.fixture
+def pdf_en_bytes() -> Callable[..., bytes]:
+    """`bytes_de_pdf`: los bytes de un PDF válido de una página; con `tamano`, exactamente de
+    ese tamaño. Para lo que escribe un Ghostscript simulado."""
+    return bytes_de_pdf
+
+
+@pytest.fixture
 def pdf_de_prueba(tmp_path: Path) -> Callable[..., Path]:
     """Devuelve una función que escribe un PDF de prueba en `tmp_path/entrada`."""
     carpeta = tmp_path / "entrada"

@@ -38,7 +38,7 @@ _FICHA = Ficha(
     id="falsa",
     donde="servidor",
     entrada=Entrada(minimo_archivos=1, maximo_archivos=2),
-    limites=Limites(tamano_maximo_bytes=LIMITE, paginas_maximas=1),
+    limites=Limites(tamano_maximo_bytes=LIMITE, paginas_maximas=2),
 )
 
 
@@ -92,8 +92,11 @@ def test_cabecera_incorrecta_no_es_pdf(datos: bytes, tmp_path: Path, carpeta_tra
     assert herramienta.ejecuciones == 0
 
 
-def test_exactamente_la_cabecera_pasa_la_validacion(tmp_path: Path) -> None:
-    validar_entrada(_FICHA, [_escribir(tmp_path, "minimo.pdf", b"%PDF-")])
+def test_solo_la_cabecera_no_es_un_pdf_que_se_pueda_leer(tmp_path: Path) -> None:
+    # Desde la tarea 11 se abre con pikepdf: la cabecera sola no basta.
+    with pytest.raises(ErrorHerramienta) as error:
+        validar_entrada(_FICHA, [_escribir(tmp_path, "minimo.pdf", b"%PDF-")])
+    assert error.value.codigo == "pdf-danado"
 
 
 def test_justo_en_el_limite_se_procesa(pdf_de_prueba: CrearPdf, carpeta_trabajo: Path) -> None:

@@ -5,6 +5,14 @@ import type {
   EtapaServidor,
 } from "@/herramientas/tipos";
 
+/** Lo que hay que hacer con cada error. */
+const consejos = {
+  protegido:
+    "Ábrelo con la contraseña, guarda una copia sin ella (por ejemplo, con «Imprimir» y «Guardar como PDF») y vuelve a intentarlo con esa copia.",
+  danado:
+    "Prueba a abrirlo y guardarlo de nuevo como PDF, o vuelve a empezar sin él.",
+} as const;
+
 /**
  * Todos los textos visibles de la interfaz, en español.
  * Ningún componente escribe texto directamente: lo toma de aquí.
@@ -89,7 +97,9 @@ export const textos = {
   /** Lo que se explica junto a un resultado correcto, por su código. */
   avisos: {
     "original-devuelto":
-      "El resultado pesaba lo mismo o más que tu archivo, así que te devolvemos el original sin cambios.",
+      "No hemos conseguido un archivo más ligero con todas sus páginas, así que te devolvemos el original sin cambios.",
+    "firma-invalidada":
+      "Tu PDF tenía una firma digital y en el archivo comprimido ya no es válida. Si necesitas la firma, usa el original.",
   } satisfies Record<Aviso, string>,
   /** Unidades de tamaño; reciben la cifra ya formateada en español. */
   tamanos: {
@@ -123,6 +133,9 @@ export const textos = {
   opciones: {
     comprimir: {
       titulo: "Nivel de compresión",
+      /** Lo que conviene saber antes de subir; `paginas` es el máximo de la ficha. */
+      antesDeSubir: (paginas: number) =>
+        `No admite PDF protegidos con contraseña ni de más de ${paginas} páginas. Si tu PDF tiene una firma digital, en el comprimido deja de ser válida.`,
       niveles: {
         baja: {
           nombre: "Baja",
@@ -150,6 +163,11 @@ export const textos = {
     "no-es-pdf": "Uno de los archivos no es un PDF.",
     "demasiado-grande":
       "Uno de los archivos supera el tamaño máximo permitido.",
+    "demasiadas-paginas":
+      "Entre todos los archivos hay más páginas de las que admite esta herramienta.",
+    "pdf-protegido": `Uno de los PDF está protegido con contraseña. ${consejos.protegido}`,
+    "pdf-danado": `Uno de los archivos está dañado o no es un PDF válido. ${consejos.danado}`,
+    "sin-paginas": "Los archivos elegidos no tienen ninguna página.",
     "opciones-no-validas":
       "Las opciones elegidas no son válidas para esta herramienta.",
     cancelado: "Se ha cancelado el proceso.",
