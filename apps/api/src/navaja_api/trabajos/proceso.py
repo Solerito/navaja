@@ -69,6 +69,9 @@ def cerrar_descriptores_heredados(conservar: int) -> None:
     hacer que el tracker escribiera lo que quisiera en la salida de errores del servidor o
     borrara memoria compartida del mismo usuario. Se olvida también en el propio módulo: si
     algo lo necesitara después, arrancaría otro tracker, ya dentro del encierro.
+
+    También cierra el extremo de escritura del `sentinel` de multiprocessing: por eso el padre
+    no espera a `proceso.sentinel` en POSIX, sino a `sentinela_del_proceso` (`cola.py`).
     """
     if os.name != "posix":
         return

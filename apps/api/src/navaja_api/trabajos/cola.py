@@ -78,15 +78,36 @@ def matar(proceso: BaseProcess) -> None:
             proceso.kill()
 
 
+def sentinela_del_proceso(proceso: BaseProcess) -> int | None:
+    """Algo que se puede esperar con `wait` y que está listo cuando el proceso termina.
+
+    En POSIX no vale `proceso.sentinel`: con `spawn` es una tubería cuyo extremo de escritura
+    hereda el hijo, y el hijo lo cierra al arrancar (`cerrar_descriptores_heredados`), así que
+    el padre lo daría por muerto nada más empezar. En Linux se usa un pidfd, que no depende de
+    nada que el hijo pueda cerrar. Sin pidfd (`None`) basta la tubería de respuesta: el hijo
+    tiene el único extremo de escritura y se cierra al morir. En Windows, el `sentinel` es el
+    handle del proceso. Un pidfd lo cierra quien lo pide.
+    """
+    if os.name != "posix":
+        return proceso.sentinel
+    if hasattr(os, "pidfd_open") and proceso.pid is not None:
+        with contextlib.suppress(OSError):
+            return os.pidfd_open(proceso.pid)
+    return None
+
+
 def _esperar_respuesta(
-    receptor: Connection, sentinela: int, limite_s: float
+    receptor: Connection, sentinela: int | None, limite_s: float
 ) -> bytes | object | None:
     """Espera la respuesta del proceso o su final. Se ejecuta en un hilo para no parar el bucle.
 
     Se espera también al final del proceso y no solo a la tubería: en Windows, si se mata al
     hijo antes de que recoja su extremo, el padre conserva una copia y nunca vería el cierre.
     """
-    if not wait([receptor, sentinela], limite_s):
+    esperados: list[Connection | int] = [receptor]
+    if sentinela is not None:
+        esperados.append(sentinela)
+    if not wait(esperados, limite_s):
         return _TIEMPO_AGOTADO
     # Si ha terminado, lo que mandara antes de salir ya está en la tubería.
     if not receptor.poll(0):
@@ -256,11 +277,14 @@ class ColaEnMemoria:
         # Sin cerrar aquí el extremo de escritura, el lector nunca vería que el hijo ha muerto.
         emisor.close()
         self._procesos[trabajo.id] = proceso
+        sentinela = sentinela_del_proceso(proceso)
         try:
             datos = await asyncio.to_thread(
-                _esperar_respuesta, receptor, proceso.sentinel, self._tiempo_maximo_s
+                _esperar_respuesta, receptor, sentinela, self._tiempo_maximo_s
             )
         finally:
+            if os.name == "posix" and sentinela is not None:
+                os.close(sentinela)
             try:
                 # Siempre, y antes de `join`: al responder, el proceso espera a que lo maten
                 # para que sus descendientes sigan colgando de él. También al pasarse del
