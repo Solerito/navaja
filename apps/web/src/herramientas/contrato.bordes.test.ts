@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import {
   type CodigoError,
   ErrorHerramienta,
@@ -12,6 +12,12 @@ import {
 } from "./contrato";
 import { crearPdfDePrueba } from "./pruebas/pdf-de-prueba";
 import { herramientas } from "./registro";
+
+beforeAll(async () => {
+  // La primera carga del motor de unir (pdf-lib) tarda: que no cuente en la
+  // primera prueba que une, que con todos los archivos en paralelo pasaba de 5 s.
+  await import("./unir/protocolo");
+}, 120_000);
 
 const LIMITE = 1024;
 

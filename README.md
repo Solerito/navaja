@@ -44,4 +44,4 @@ En cada pull request, la CI de GitHub Actions lanza estas mismas comprobaciones,
 
 ## Licencia
 
-[AGPL-3.0](LICENSE).
+[AGPL-3.0](LICENSE), solo la versión 3 (`AGPL-3.0-only`).

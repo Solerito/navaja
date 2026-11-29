@@ -68,6 +68,7 @@ CI, en `.github/workflows/ci.yml`: `Web` (`npm run verificar`) y `API` (ruff y p
 - El registro llega al navegador y a la página de servidor: las dependencias pesadas de una herramienta solo se alcanzan con `await import()` dentro de `ejecutar` o desde un worker (unir: `@cantoo/pdf-lib` solo la importa el motor, que carga `worker.ts`), nunca desde lo que importa `index.ts`.
 - Una lista propia (`listaArchivos`) se envuelve con `lazy()` en un módulo frontera con `"use client"` (como `unir/lista.ts`). Si el `import()` queda a la vista de la página de servidor, Turbopack mete el componente y sus dependencias en todas las páginas.
 - pytest usa `--import-mode=importlib`: las pruebas no pueden importar `conftest.py`, solo usar sus fixtures.
+- Un archivo de pruebas que une de verdad precarga `unir/protocolo` (y pdf.js si lo usa) en un `beforeAll` con tope amplio: la primera carga de pdf-lib pasa de los 5 s de una prueba cuando corren todos los archivos a la vez.
 - Las pruebas de componentes usan happy-dom con `// @vitest-environment happy-dom` al principio de cada archivo; el resto se ejecuta en `node`.
 - Las páginas dinámicas que salen del registro llevan `ensureStatic = "navigation"`, porque `dynamicParams = false` no es compatible con `cacheComponents`.
 - Con `cacheComponents`, Next oculta las páginas con `<Activity>` en vez de desmontarlas: un componente con estado del usuario lo deja a cero en la limpieza de un `useLayoutEffect`.
@@ -78,6 +79,8 @@ CI, en `.github/workflows/ci.yml`: `Web` (`npm run verificar`) y `API` (ruff y p
 - `infra/errores/error.html` repite los textos de `textos.errorGlobal`. `src/textos/pagina-error-proxy.test.ts` falla si dejan de coincidir.
 - `src/infraestructura.test.ts` (web) y `tests/test_imagen.py` (API) fijan sin Docker el endurecimiento de compose, Caddy y las imágenes. Un cambio en `infra/` o en un Dockerfile se hace junto con sus pruebas.
 - Las acciones de la CI van fijadas por SHA completo y las imágenes base (también Caddy) por etiqueta y digest, sin `# syntax=` en los Dockerfile; las pruebas lo exigen (ver `docs/decisiones/0003-publicar-las-imagenes-comprobadas.md`).
+- `main` tiene un ruleset en GitHub, sin excepciones: solo cambia con un pull request fusionado con merge y con Web, API y Contenedores en verde.
+- Dependabot agrupa los menores y parches de npm y de uv en un pull request (grupo `menores`); cada versión mayor llega en el suyo y se revisa sola, y Ruff (0.x) va siempre aparte. `@types/node` no salta de versión mayor: sigue a la de Node.
 - Node, Python y uv tienen la misma versión exacta en los Dockerfile y en `ci.yml`, y las pruebas lo exigen. Un pull request de Dependabot que cambie una de ellas en un Dockerfile necesita el mismo cambio en `ci.yml` (con uv, también el `checksum`).
 - La carpeta de trabajos (`NAVAJA_CARPETA_TRABAJOS`; fuera del contenedor, `navaja-trabajos` en el temporal del sistema) debe ser del usuario de la API y con permisos 0700: si no, la API no arranca.
 - En las pruebas, la API se crea con `crear_app(Config(carpeta_trabajos=...))` dentro de `TestClient`; sin `config`, lee las variables al arrancar, no al importar.

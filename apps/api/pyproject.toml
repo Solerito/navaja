@@ -3,6 +3,7 @@ name = "navaja-api"
 version = "0.1.0"
 description = "Servidor de Navaja: herramientas de PDF que se ejecutan en el servidor"
 requires-python = ">=3.13"
+license = "AGPL-3.0-only"
 dependencies = [
     "fastapi>=0.162.4",
     "pikepdf>=10.18.3",

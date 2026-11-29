@@ -15,8 +15,10 @@ import { unir } from ".";
 import type { PeticionUnion, RespuestaUnion } from "./protocolo";
 
 beforeAll(async () => {
-  // La primera carga de pdf.js tarda: que no cuente en la primera prueba.
+  // La primera carga de pdf.js y del motor (pdf-lib) tarda: que no cuente en
+  // la primera prueba.
   await import("pdfjs-dist/legacy/build/pdf.mjs");
+  await import("./protocolo");
 }, 120_000);
 
 afterEach(() => {

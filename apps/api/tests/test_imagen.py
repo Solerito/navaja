@@ -256,7 +256,7 @@ def test_la_etapa_final_lleva_el_origen_y_la_licencia_del_repo() -> None:
     assert 'org.opencontainers.image.source="https://github.com/Solerito/navaja"' in etiquetas
     licencia = re.search(r'org\.opencontainers\.image\.licenses="([^"]+)"', etiquetas)
     assert licencia
-    assert re.fullmatch(r"AGPL-3\.0-(only|or-later)", licencia.group(1))
+    assert licencia.group(1) == "AGPL-3.0-only"
     texto_licencia = (API.parents[1] / "LICENSE").read_text("utf-8")
     assert re.search(r"GNU AFFERO GENERAL PUBLIC LICENSE\s+Version 3,", texto_licencia)
 
