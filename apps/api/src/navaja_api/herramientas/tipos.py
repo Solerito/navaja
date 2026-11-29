@@ -15,8 +15,22 @@ CodigoError = Literal[
     "demasiados-archivos",
     "no-es-pdf",
     "demasiado-grande",
+    "demasiadas-paginas",
+    "pdf-protegido",
+    "pdf-danado",
+    "sin-paginas",
+    "opciones-no-validas",
+    "tiempo-agotado",
     "desconocido",
 ]
+
+# Avisos que acompañan a un resultado correcto, para que la web los explique (mismos literales
+# en `apps/web/src/herramientas/tipos.ts`):
+# - «original-devuelto»: el resultado no mejoraba el archivo (comprimido pesaba lo mismo o más,
+#   o se dejaba páginas por el camino) y se devuelve el original sin cambios.
+# - «firma-invalidada»: la entrada tenía una firma digital y el resultado es un PDF reescrito,
+#   en el que la firma ya no vale.
+Aviso = Literal["original-devuelto", "firma-invalidada"]
 
 # Mensajes técnicos fijos, sin nombres de archivo. Los textos para el usuario viven en la web.
 MENSAJES: dict[CodigoError, str] = {
@@ -24,6 +38,12 @@ MENSAJES: dict[CodigoError, str] = {
     "demasiados-archivos": "Hay más archivos de los que admite la herramienta.",
     "no-es-pdf": "Un archivo no empieza por la cabecera de PDF.",
     "demasiado-grande": "Un archivo supera el tamaño máximo.",
+    "demasiadas-paginas": "Los archivos suman más páginas de las que admite la herramienta.",
+    "pdf-protegido": "Un archivo está cifrado (con contraseña de apertura o con restricciones).",
+    "pdf-danado": "Un archivo está dañado o no es un PDF que se pueda leer.",
+    "sin-paginas": "Los archivos no tienen ninguna página.",
+    "opciones-no-validas": "Las opciones no son válidas para la herramienta.",
+    "tiempo-agotado": "La herramienta ha pasado de su tiempo máximo.",
     "desconocido": "La herramienta ha fallado.",
 }
 
@@ -40,7 +60,7 @@ class ErrorHerramienta(Exception):
         super().__init__(self.mensaje)
 
     def __reduce__(self) -> tuple[type[Self], tuple[CodigoError]]:
-        # Los trabajos irán en otro proceso (tarea 09): se reconstruye solo a partir del código.
+        # Los trabajos van en otro proceso: se reconstruye solo a partir del código.
         return (type(self), (self.codigo,))
 
 

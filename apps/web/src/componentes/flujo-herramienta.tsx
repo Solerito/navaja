@@ -2,7 +2,10 @@
 
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  type Aviso,
+  type Contexto,
   ErrorHerramienta,
+  type EtapaServidor,
   ejecutarHerramienta,
   esDeNavegador,
   type Herramienta,
@@ -20,12 +23,18 @@ import { ZonaSubida } from "./zona-subida";
 
 type Estado =
   | { readonly fase: "eligiendo" }
-  | { readonly fase: "procesando"; readonly progreso: number | null }
+  | {
+      readonly fase: "procesando";
+      readonly progreso: number | null;
+      /** Solo en las de servidor: en qué punto va el trabajo. */
+      readonly etapa: EtapaServidor | null;
+    }
   | {
       readonly fase: "listo";
       readonly nombre: string;
       readonly tamano: number;
       readonly url: string;
+      readonly aviso: Aviso | null;
     }
   | { readonly fase: "error"; readonly mensaje: string };
 
@@ -61,13 +70,15 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
     tamanoTotalMaximoBytes === undefined
       ? undefined
       : formatearTamano(tamanoTotalMaximoBytes);
-  // Las de servidor llegan con el sistema de trabajos (tarea 09).
-  const disponible = esDeNavegador(herramienta);
   const ListaPropia = esDeNavegador(herramienta)
     ? herramienta.listaArchivos
     : undefined;
+  const ControlesOpciones = herramienta.Opciones;
 
   const [archivos, setArchivos] = useState<readonly ArchivoElegido[]>([]);
+  const [opciones, setOpciones] = useState<unknown>(
+    herramienta.opcionesPorDefecto,
+  );
   const [rechazos, setRechazos] = useState(SIN_RECHAZOS);
   const [aviso, setAviso] = useState(SIN_AVISO);
   const [estado, setEstado] = useState<Estado>(ELIGIENDO);
@@ -157,11 +168,12 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
       focoPendiente.current = null;
       archivosActuales.current = [];
       setArchivos([]);
+      setOpciones(herramienta.opcionesPorDefecto);
       setRechazos(SIN_RECHAZOS);
       setAviso(SIN_AVISO);
       setEstado(ELIGIENDO);
     },
-    [],
+    [herramienta],
   );
 
   async function anadir(nuevos: readonly File[]) {
@@ -259,9 +271,6 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
   }
 
   async function procesar() {
-    if (!esDeNavegador(herramienta)) {
-      return;
-    }
     epoca.current += 1;
     controlador.current?.abort();
     const actual = new AbortController();
@@ -269,24 +278,31 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
     focoPendiente.current = "procesando";
     avisarRechazos([]);
     anunciar("");
-    setEstado({ fase: "procesando", progreso: null });
+    setEstado({ fase: "procesando", progreso: null, etapa: null });
     // El error puede señalar un archivo por su posición en esta lista.
     const elegidos = archivosActuales.current.map(({ archivo }) => archivo);
+    const contexto: Contexto = {
+      senal: actual.signal,
+      avisarProgreso: (fraccion) => {
+        setEstado((previo) =>
+          previo.fase === "procesando"
+            ? { ...previo, progreso: fraccion }
+            : previo,
+        );
+      },
+      // Solo la usan las de servidor.
+      avisarEtapa: (etapa) => {
+        setEstado((previo) =>
+          previo.fase === "procesando" ? { ...previo, etapa } : previo,
+        );
+      },
+    };
     try {
       const resultado = await ejecutarHerramienta(
         herramienta,
         elegidos,
-        herramienta.opcionesPorDefecto,
-        {
-          senal: actual.signal,
-          avisarProgreso: (fraccion) => {
-            setEstado((previo) =>
-              previo.fase === "procesando"
-                ? { fase: "procesando", progreso: fraccion }
-                : previo,
-            );
-          },
-        },
+        opciones,
+        contexto,
       );
       if (actual.signal.aborted) {
         return;
@@ -297,6 +313,7 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
         nombre: resultado.nombre,
         tamano: resultado.datos.size,
         url: URL.createObjectURL(resultado.datos),
+        aviso: resultado.aviso ?? null,
       });
     } catch (error) {
       if (actual.signal.aborted) {
@@ -324,16 +341,27 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
     setEstado(ELIGIENDO);
   }
 
+  /*
+   * «Procesando…» no va aquí: lo lee el lector de pantalla al recibir el foco.
+   * Mientras se procesa, se anuncia cada cambio de etapa («En cola…»); al
+   * terminar, el resultado y su aviso, si lo hay.
+   */
   const estadoAnunciado =
     estado.fase === "procesando"
-      ? textos.flujo.procesando
+      ? estado.etapa === null
+        ? ""
+        : textos.flujo.etapas[estado.etapa]
       : estado.fase === "listo"
-        ? textos.flujo.resultadoListo
+        ? estado.aviso === null
+          ? textos.flujo.resultadoListo
+          : `${textos.flujo.resultadoListo} ${textos.avisos[estado.aviso]}`
         : aviso.contenido;
   const claveEstado =
-    estado.fase === "procesando" || estado.fase === "listo"
-      ? estado.fase
-      : `aviso-${aviso.numero}`;
+    estado.fase === "procesando"
+      ? `etapa-${estado.etapa ?? "ninguna"}`
+      : estado.fase === "listo"
+        ? estado.fase
+        : `aviso-${aviso.numero}`;
   const avisoMemoria =
     estado.fase === "eligiendo" && archivos.length > 0
       ? avisoDeMemoria(archivos)
@@ -375,13 +403,7 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
       <div className="flex flex-col gap-6">
         {estado.fase === "eligiendo" ? (
           <>
-            {disponible ? null : (
-              <p className="rounded-lg border border-linea bg-superficie p-4">
-                {textos.herramienta.noDisponible}
-              </p>
-            )}
             <ZonaSubida
-              deshabilitada={!disponible}
               descripcion={textos.subida.limites(
                 minimoArchivos,
                 maximoArchivos,
@@ -409,6 +431,9 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
                 />
               </Suspense>
             )}
+            {ControlesOpciones === undefined ? null : (
+              <ControlesOpciones onCambio={setOpciones} valor={opciones} />
+            )}
             {avisoMemoria === null ? null : (
               <p className="rounded-lg border border-aviso/40 bg-aviso-fondo p-4 text-aviso">
                 {avisoMemoria}
@@ -417,7 +442,7 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
             <div>
               <button
                 className="boton boton-principal w-full sm:w-auto"
-                disabled={!disponible || archivos.length < minimoArchivos}
+                disabled={archivos.length < minimoArchivos}
                 onClick={procesar}
                 type="button"
               >
@@ -428,7 +453,15 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
         ) : null}
 
         {estado.fase === "procesando" ? (
-          <Progreso fraccion={estado.progreso} ref={textoProcesando} />
+          <Progreso
+            detalle={
+              estado.etapa === null
+                ? undefined
+                : textos.flujo.etapas[estado.etapa]
+            }
+            fraccion={estado.progreso}
+            ref={textoProcesando}
+          />
         ) : null}
 
         {estado.fase === "listo" ? (
@@ -443,6 +476,11 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
               </h2>
               <p>{textos.flujo.resultadoListo}</p>
             </div>
+            {estado.aviso === null ? null : (
+              <p className="rounded-lg border border-linea bg-fondo p-3">
+                {textos.avisos[estado.aviso]}
+              </p>
+            )}
             <p className="min-w-0">
               <span className="block break-words font-medium">
                 {estado.nombre}

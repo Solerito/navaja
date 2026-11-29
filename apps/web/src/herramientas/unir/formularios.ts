@@ -34,7 +34,9 @@ const NIVELES_MAXIMOS = 32;
  * nombre ya lo usaba un archivo anterior, se renombra (`nombre_2`) para que
  * no se mezclen sus valores; el `/DA` del original pasa a sus campos que no
  * tengan uno, y las fuentes de su `/DR` se suman a las del resultado.
- * No se copian las firmas (`SigFlags`): al unir dejan de ser válidas.
+ * No se copian las firmas (`SigFlags`): al unir dejan de ser válidas. Si
+ * algún original tenía una de verdad, el resultado lleva el aviso
+ * `firma-invalidada` (ver `firma.ts`).
  */
 export class Formularios {
   private readonly campos: PDFRef[] = [];

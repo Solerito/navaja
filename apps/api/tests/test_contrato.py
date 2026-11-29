@@ -101,8 +101,13 @@ def test_un_byte_por_encima_del_limite(
 
 @herramientas
 def test_con_pdf_valido_escribe_solo_en_la_carpeta_del_trabajo(
-    herramienta: Herramienta[Any], pdf_de_prueba: CrearPdf, carpeta_trabajo: Path, tmp_path: Path
+    herramienta: Herramienta[Any],
+    pdf_de_prueba: CrearPdf,
+    carpeta_trabajo: Path,
+    tmp_path: Path,
+    requerir_programas: Callable[[object], None],
 ) -> None:
+    requerir_programas(herramienta)
     archivos = _pdfs(pdf_de_prueba, herramienta.ficha.entrada.minimo_archivos)
     antes = {r: d for r, d in _contenido(tmp_path).items() if not r.is_relative_to(carpeta_trabajo)}
 

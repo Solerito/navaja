@@ -1,6 +1,6 @@
 # 0003. Publicar las mismas imágenes que se han comprobado
 
-Estado: propuesta en la tarea 06 (pull request en revisión).
+Estado: aceptada en la tarea 06 (pull request #6).
 
 ## Contexto
 

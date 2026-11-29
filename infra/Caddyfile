@@ -18,6 +18,10 @@
 		# Línea de petición más cabeceras, como el tope de Node (16 KiB). Por
 		# defecto Go admite 1 MB. Lo que pase de ahí recibe un 431 de Go.
 		max_header_size 16KiB
+		# Sin `timeouts { read_body ... }` ni `write`: en Go, los dos cuentan desde
+		# el principio de la petición y cortarían una descarga lenta (que además
+		# gasta la única descarga del resultado). La subida lenta ya la corta la
+		# API (NAVAJA_TIEMPO_SUBIDA_S), y Caddy no guarda el cuerpo: lo pasa tal cual.
 	}
 }
 
@@ -54,6 +58,12 @@
 		respond @imagen 404
 
 		handle /api/* {
+			# Defensa extra: la API corta la subida en 50 MiB (NAVAJA_TAMANO_MAXIMO_MB) con
+			# su propio 413 en JSON. Caddy corta algo después, por si la API fallara;
+			# entonces responde 413 sin cuerpo, por `handle_errors`.
+			request_body {
+				max_size 51MiB
+			}
 			# Los 5xx de la API pasan tal cual: son JSON y la web los interpreta.
 			reverse_proxy api:8000
 		}

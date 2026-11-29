@@ -1,5 +1,5 @@
 import { esFaltaDeMemoria } from "../memoria";
-import type { CodigoError } from "../tipos";
+import type { Aviso, CodigoError } from "../tipos";
 import { FalloUnion, unirPdf } from "./motor";
 
 /** Lo que el hilo principal manda al worker. Los `ArrayBuffer` se transfieren. */
@@ -20,7 +20,11 @@ export type RespuestaUnion =
    */
   | { readonly tipo: "en-marcha" }
   | { readonly tipo: "progreso"; readonly fraccion: number }
-  | { readonly tipo: "resultado"; readonly datos: Uint8Array }
+  | {
+      readonly tipo: "resultado";
+      readonly datos: Uint8Array;
+      readonly aviso?: Aviso;
+    }
   | {
       readonly tipo: "error";
       readonly codigo: CodigoError;
@@ -44,12 +48,17 @@ export async function atenderPeticion(
 ): Promise<void> {
   responder({ tipo: "en-marcha" });
   try {
-    const datos = await unirPdf(entradas, {
+    const { datos, firmada } = await unirPdf(entradas, {
       paginasMaximas,
       senal,
       avisarProgreso: (fraccion) => responder({ tipo: "progreso", fraccion }),
     });
-    responder({ tipo: "resultado", datos }, [datos.buffer]);
+    responder(
+      firmada
+        ? { tipo: "resultado", datos, aviso: "firma-invalidada" }
+        : { tipo: "resultado", datos },
+      [datos.buffer],
+    );
   } catch (error) {
     if (senal?.aborted) {
       throw error;

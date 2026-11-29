@@ -11,8 +11,9 @@ El diseño y sus motivos están en `docs/arquitectura.md`; las tareas, en `docs/
 - Cada herramienta es una carpeta que cumple un contrato común y se apunta en un registro. Añadir o quitar una no toca las demás.
 
 ## Reglas de trabajo
-- Ramas: una por tarea, `tarea/NN-nombre`. El coordinador (la sesión principal de Claude) hace los commits, sube la rama y abre el pull request contra `main`. Los subagentes no hacen commit ni push.
-- `main` solo cambia fusionando un pull request, y lo fusiona Unai. Nunca se hace push directo a `main` ni push forzado.
+- Ramas: una por tarea, `tarea/NN-nombre`. El coordinador (la sesión principal de Claude) hace los commits, sube la rama, abre el pull request contra `main` y, con todos los checks de la CI en verde, lo fusiona (`gh pr merge --merge`) y borra la rama en GitHub. También atiende y fusiona los de Dependabot. Los subagentes no hacen commit ni push.
+- `main` solo cambia fusionando un pull request. Nunca se hace push directo a `main` ni push forzado: una rama ya subida que choca con `main` se pone al día con un merge de `main`, no con rebase.
+- Al terminar cada tarea (fusionada), el coordinador para y no empieza la siguiente: Unai limpia la conversación entre tareas.
 - Cada pull request explica qué se ha hecho, cómo probarlo a mano y qué queda abierto.
 - Una dependencia que no esté en el plan no se añade sin preguntarle a Unai.
 - Nada que toque el homelab o secretos sin que Unai lo lance o lo apruebe.
@@ -34,7 +35,7 @@ En el README, la web y cualquier archivo del repo no aparecen datos personales d
 Están en `.claude/skills/` y se instalaron tras leer todos sus archivos y consultar las auditorías de skills.sh. Antes de instalar otra, se repite esa revisión completa: fuente y auditorías, lectura de todos los archivos sin ejecutar nada, y descarte ante cualquier señal rara. `skills-lock.json` guarda de dónde viene cada una.
 
 ## Subagentes
-En `.claude/agents/`: `implementador`, `revisor`, `probador`, `guardian` y `documentador`. Flujo de cada tarea: implementador → revisor y probador en paralelo (y guardián si toca servidor, Docker o datos) → correcciones (dos rondas como máximo) → documentador → comprobación completa, commit, push de la rama y pull request → Unai revisa y fusiona el pull request.
+En `.claude/agents/`: `implementador`, `revisor`, `probador`, `guardian` y `documentador`. Flujo de cada tarea: implementador → revisor y probador en paralelo (y guardián si toca servidor, Docker o datos) → correcciones (dos rondas como máximo) → documentador → comprobación completa, commit, push de la rama y pull request → con la CI en verde, el coordinador lo fusiona y borra la rama → parar hasta la siguiente tarea.
 
 ## Comandos
 Web, desde `apps/web` (Node 24 o superior):
@@ -51,7 +52,7 @@ API, desde `apps/api` (Python 3.13 con uv):
 
 Docker, desde `infra/` (en el equipo de desarrollo no hay Docker; lo comprueba la CI):
 - `docker compose up --build`: local. Construye las dos imágenes desde el repo (Compose añade `compose.override.yaml`) y publica solo el proxy, en http://127.0.0.1:8080.
-- `bash ../.github/scripts/comprobar-contenedores.sh`: tras `docker compose up --build --wait`, comprueba los contenedores a través del proxy (salud, 414, 502 con la web o la API paradas). Deja `web` y `api` parados; luego, `docker compose down`.
+- `bash ../.github/scripts/comprobar-contenedores.sh`: tras `docker compose up --build --wait`, comprueba los contenedores a través del proxy (salud, un trabajo de punta a punta y otro de `comprimir` con registros sin su id, 414, 502 con la web o la API paradas). Deja `web` y `api` parados; luego, `docker compose down`.
 - `docker compose -f compose.yaml -f compose.prod.yaml up -d`: producción, con las imágenes de GHCR y sin puertos publicados. Necesita `infra/.env`, copiado de `.env.example` (`NAVAJA_ETIQUETA` y `NAVAJA_RED_TUNEL`).
 
 CI, en `.github/workflows/ci.yml`: `Web` (`npm run verificar`) y `API` (ruff y pytest) siempre; `Contenedores` (compose y el script de arriba) solo en pull requests; `Publicar imágenes` solo con push a `main`: repite lo de Contenedores y sube a GHCR esas mismas imágenes con la etiqueta `sha-` y 7 caracteres del commit.
@@ -62,7 +63,7 @@ CI, en `.github/workflows/ci.yml`: `Web` (`npm run verificar`) y `API` (ruff y p
 - Hay un solo `.gitignore`, el de la raíz. Biome lo lee con `vcs.root` en `apps/web/biome.json`.
 - En `apps/web/src/textos/es.ts`, cada texto es una cadena o una función que devuelve una cadena (para textos con parámetros).
 - Finales de línea LF en todo el repo (`.gitattributes`).
-- Las herramientas solo se ejecutan con `ejecutarHerramienta` / `ejecutar_herramienta`. Los códigos de error y de `donde` van en kebab-case en los dos lados.
+- Las herramientas solo se ejecutan con `ejecutarHerramienta` / `ejecutar_herramienta`. En la web, `ejecutarHerramienta` acepta cualquier herramienta y pasa las de servidor a `ejecutarEnServidor` (`lib/cliente-api.ts`), que carga con `import()`. Una herramienta con opciones exporta su componente en `Opciones` (como `comprimir/selector-nivel.tsx`). Los códigos de error, de `donde` y de los avisos van en kebab-case y con los mismos literales en los dos lados.
 - Una herramienta nueva necesita su entrada en `textos.herramientas`; sin ella no compila.
 - El registro llega al navegador y a la página de servidor: las dependencias pesadas de una herramienta solo se alcanzan con `await import()` dentro de `ejecutar` o desde un worker (unir: `@cantoo/pdf-lib` solo la importa el motor, que carga `worker.ts`), nunca desde lo que importa `index.ts`.
 - Una lista propia (`listaArchivos`) se envuelve con `lazy()` en un módulo frontera con `"use client"` (como `unir/lista.ts`). Si el `import()` queda a la vista de la página de servidor, Turbopack mete el componente y sus dependencias en todas las páginas.
@@ -78,4 +79,17 @@ CI, en `.github/workflows/ci.yml`: `Web` (`npm run verificar`) y `API` (ruff y p
 - `src/infraestructura.test.ts` (web) y `tests/test_imagen.py` (API) fijan sin Docker el endurecimiento de compose, Caddy y las imágenes. Un cambio en `infra/` o en un Dockerfile se hace junto con sus pruebas.
 - Las acciones de la CI van fijadas por SHA completo y las imágenes base (también Caddy) por etiqueta y digest, sin `# syntax=` en los Dockerfile; las pruebas lo exigen (ver `docs/decisiones/0003-publicar-las-imagenes-comprobadas.md`).
 - Node, Python y uv tienen la misma versión exacta en los Dockerfile y en `ci.yml`, y las pruebas lo exigen. Un pull request de Dependabot que cambie una de ellas en un Dockerfile necesita el mismo cambio en `ci.yml` (con uv, también el `checksum`).
+- La carpeta de trabajos (`NAVAJA_CARPETA_TRABAJOS`; fuera del contenedor, `navaja-trabajos` en el temporal del sistema) debe ser del usuario de la API y con permisos 0700: si no, la API no arranca.
+- En las pruebas, la API se crea con `crear_app(Config(carpeta_trabajos=...))` dentro de `TestClient`; sin `config`, lee las variables al arrancar, no al importar.
+- La herramienta `ejemplo-servidor` solo se publica con `NAVAJA_HERRAMIENTA_EJEMPLO=1`: la pone `compose.override.yaml` y un fixture automático de `conftest.py`. Nunca en `compose.yaml` ni en `compose.prod.yaml`; `infraestructura.test.ts` lo comprueba.
+- Ningún registro lleva el id de un trabajo (es la llave del resultado), rutas, nombres, contenido ni opciones: se registra con `registrar_trabajo` o con un mensaje fijo, sin la excepción. Por eso la imagen arranca uvicorn con `--no-access-log`; no se quita.
+- Los errores de la API son siempre `{"codigo": "..."}`. La subida es el cuerpo crudo de la petición: ni `UploadFile` ni `python-multipart`, que pasarían por `/tmp`. El proceso de un trabajo responde en JSON, nunca en pickle (ver `docs/decisiones/0005-trabajos-en-proceso-aparte-y-descarga-unica.md`).
+- El proceso de cada trabajo se aísla con Landlock, seccomp y subreaper en `seguridad/aislamiento.py` (ver `docs/decisiones/0006-aislar-los-trabajos-con-landlock-y-seccomp.md`). Solo vale con un hilo: si al aislarse hay otro vivo, el trabajo falla, así que nada arranca hilos antes de `aislar_proceso`.
+- El trabajo no lee `/proc` ni nada fuera de su carpeta y de las rutas de `aislamiento.py`, y no tiene sockets, inotify, fanotify ni io_uring. Una herramienta que necesite otra ruta o alguna de esas llamadas exige revisar Landlock o el filtro de seccomp, con su prueba.
+- En Linux, sin Landlock la API no arranca, salvo con `NAVAJA_PERMITIR_SIN_LANDLOCK=1`. Esa variable no va en ningún compose; `infraestructura.test.ts` lo comprueba.
+- Una herramienta declara en `programas` los programas externos que lanza (`comprimir`: `gs`). Sus pruebas usan los fixtures `requerir_programas` o `ghostscript`: se saltan sin el programa y fallan si la variable `CI` está definida. El job API de la CI y la imagen de la API instalan Ghostscript.
+- Ghostscript, siempre con `-dSAFER`, con el entorno propio de la herramienta (nunca el del servidor ni `GS_OPTIONS`) y con un tope sacado de `tiempo_restante` (`herramientas/plazo.py`), por debajo del tiempo del trabajo.
+- En la API, un PDF se abre siempre con `abrir_pdf` (`seguridad/validacion.py`), nunca con `pikepdf.open`, y solo dentro del proceso del trabajo: corta los avisos y el registro de qpdf (llevan la ruta y trozos del contenido) y abre sin `inherit_page_attributes`. Sus excepciones llevan la ruta: se pasan a un código fuera del `except`, sin registrarlas ni encadenarlas. En una entrada, `len(pdf.pages)` solo después de la validación común (que cuenta antes con un recorrido con tope): con una página repetida millones de veces gasta gigas antes de poder mirar el límite.
+- Los PDF de prueba de la API salen del fixture `pdfs` de `conftest.py`: `pdfs.con_pikepdf(...)` para PDF válidos (páginas, relleno, ajustes) y `pdfs.a_mano(...)` para escribir los objetos uno a uno, también rotos.
+- Una prueba con `xfail(strict=True)` marca un fallo conocido y apuntado en `docs/tareas.md`. Cuando se arregla, la prueba pasa y obliga a quitar la marca; no se cambia por `skip`.
 - `ci.yml` se escribe en el YAML sencillo que las pruebas saben leer: claves sin comillas, sin mapeos de flujo (`{ ... }`) y sin `${{ }}` dentro de `run:` (los valores van por `env:`). Solo puede haber ese workflow: las pruebas no leerían otro.

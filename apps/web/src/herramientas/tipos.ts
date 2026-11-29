@@ -6,15 +6,24 @@
 /** Dónde se ejecuta una herramienta. De aquí sale su etiqueta de privacidad. */
 export type Donde = "navegador" | "servidor" | "servidor-ia";
 
-/** Motivos por los que una herramienta puede fallar. Cada uno tiene su mensaje en `es.ts`. */
+/**
+ * Motivos por los que una herramienta puede fallar. Cada uno tiene su mensaje en `es.ts`.
+ * Los que manda el servidor son los mismos literales que en `apps/api` (kebab-case).
+ */
 export type CodigoError =
   | "sin-archivos"
   | "demasiados-archivos"
   | "no-es-pdf"
   | "demasiado-grande"
   | "total-demasiado-grande"
+  /** Entre todos los archivos hay más páginas de las que admite la herramienta. */
   | "demasiadas-paginas"
-  /** Pide contraseña para abrirse (o usa un cifrado que no se puede leer sin ella). */
+  /**
+   * Está cifrado. En el navegador (unir), cuando pide contraseña para abrirse o usa
+   * un cifrado que no se puede leer sin ella. En el servidor, de cualquier forma:
+   * también solo con contraseña de propietario (restricciones de impresión o copia),
+   * que al reescribirlo se perderían.
+   */
   | "pdf-protegido"
   /** Dañado, o no es un PDF aunque empiece por `%PDF-`. */
   | "pdf-danado"
@@ -22,5 +31,28 @@ export type CodigoError =
   | "sin-paginas"
   /** El navegador se ha quedado sin memoria (archivos demasiado grandes para el equipo). */
   | "sin-memoria"
+  | "opciones-no-validas"
   | "cancelado"
-  | "desconocido";
+  | "desconocido"
+  // Del sistema de trabajos del servidor.
+  | "tiempo-agotado"
+  | "subida-lenta"
+  | "cola-llena"
+  | "trabajo-no-encontrado";
+
+/**
+ * Avisos que acompañan a un resultado correcto. Cada uno tiene su texto en `es.ts`.
+ * Mismos literales que `Aviso` en `apps/api`:
+ * - «original-devuelto»: el resultado no mejoraba el archivo (pesaba lo mismo o más,
+ *   o se dejaba páginas) y se devuelve el original sin cambios.
+ * - «firma-invalidada»: algún archivo tenía una firma digital y el resultado es un
+ *   PDF reescrito (comprimido o unido), en el que la firma ya no vale.
+ */
+export type Aviso = "original-devuelto" | "firma-invalidada";
+
+/** En qué punto va un trabajo del servidor, para explicarlo mientras se espera. */
+export type EtapaServidor =
+  | "subiendo"
+  | "en-cola"
+  | "procesando"
+  | "descargando";

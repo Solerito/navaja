@@ -24,7 +24,16 @@ const AA = PDFName.of("AA");
 const S = PDFName.of("S");
 const NEXT = PDFName.of("Next");
 const PARENT = PDFName.of("Parent");
-const JAVASCRIPT = PDFName.of("JavaScript");
+/**
+ * Acciones que se quitan al pulsar: ejecutar JavaScript, abrir un programa o
+ * un archivo del equipo (`Launch`), enviar el formulario a una dirección
+ * (`SubmitForm`) e importar datos de otro archivo (`ImportData`).
+ */
+const ACCIONES_QUITADAS = new Set(
+  ["JavaScript", "Launch", "SubmitForm", "ImportData"].map((tipo) =>
+    PDFName.of(tipo),
+  ),
+);
 /** Una anotación cuelga como mucho de unos pocos campos; más es un ciclo. */
 const NIVELES_MAXIMOS = 32;
 
@@ -49,13 +58,14 @@ export function limpiarPagina(pagina: PDFPage): void {
 /**
  * En la anotación y en los campos de los que cuelga (si es un widget): fuera
  * las acciones automáticas (`AA`, como formatear o calcular un campo) y la
- * acción al pulsar (`A`) si ejecuta JavaScript. Un enlace normal se queda.
+ * acción al pulsar (`A`) si ella o alguna de las que la siguen es de las de
+ * `ACCIONES_QUITADAS`. Un enlace normal se queda.
  */
 function limpiarAnotacion(anotacion: PDFDict): void {
   let nodo: PDFDict | undefined = anotacion;
   for (let nivel = 0; nodo !== undefined && nivel < NIVELES_MAXIMOS; nivel++) {
     nodo.delete(AA);
-    if (ejecutaJavaScript(nodo.lookup(A), new Set())) {
+    if (esAccionQuitada(nodo.lookup(A), new Set())) {
       nodo.delete(A);
     }
     const padre: unknown = nodo.lookup(PARENT);
@@ -64,19 +74,20 @@ function limpiarAnotacion(anotacion: PDFDict): void {
 }
 
 /** Mira la acción y las que la siguen (`/Next`, un diccionario o una lista). */
-function ejecutaJavaScript(accion: unknown, vistas: Set<PDFDict>): boolean {
+function esAccionQuitada(accion: unknown, vistas: Set<PDFDict>): boolean {
   if (accion instanceof PDFArray) {
     return accion
       .asArray()
-      .some((_, indice) => ejecutaJavaScript(accion.lookup(indice), vistas));
+      .some((_, indice) => esAccionQuitada(accion.lookup(indice), vistas));
   }
   if (!(accion instanceof PDFDict) || vistas.has(accion)) {
     return false;
   }
   vistas.add(accion);
+  const tipo = accion.lookup(S);
   return (
-    accion.lookup(S) === JAVASCRIPT ||
-    ejecutaJavaScript(accion.lookup(NEXT), vistas)
+    (tipo instanceof PDFName && ACCIONES_QUITADAS.has(tipo)) ||
+    esAccionQuitada(accion.lookup(NEXT), vistas)
   );
 }
 

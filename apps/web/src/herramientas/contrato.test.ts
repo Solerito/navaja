@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { textos } from "@/textos/es";
 import {
   type CodigoError,
@@ -206,16 +206,51 @@ describe("ejecutarHerramienta", () => {
     );
   });
 
-  it("no acepta herramientas de servidor", async () => {
-    const deServidor: HerramientaServidor<null> = {
-      ficha: { ...fichaBase, donde: "servidor" },
-      opcionesPorDefecto: null,
-    };
-    await esperarError(
-      // @ts-expect-error: las herramientas de servidor no se ejecutan en el navegador.
-      ejecutarHerramienta(deServidor, [crearPdfDePrueba()], null),
-      "desconocido",
-    );
+  describe("con una herramienta de servidor", () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("la pasa a ejecutarEnServidor, que la sube a /api/trabajos", async () => {
+      const urls: string[] = [];
+      vi.stubGlobal("fetch", async (url: string) => {
+        urls.push(url);
+        throw new TypeError("Sin red");
+      });
+      const deServidor: HerramientaServidor<Record<string, never>> = {
+        ficha: { ...fichaBase, donde: "servidor" },
+        opcionesPorDefecto: {},
+      };
+      await esperarError(
+        ejecutarHerramienta(deServidor, [crearPdfDePrueba()], {}),
+        "desconocido",
+      );
+      expect(urls).toHaveLength(1);
+      expect(urls[0]).toMatch(/^\/api\/trabajos\?herramienta=/);
+    });
+
+    it("cancelada antes de empezar no llega a pedir nada", async () => {
+      const pedir = vi.fn();
+      vi.stubGlobal("fetch", pedir);
+      const controlador = new AbortController();
+      controlador.abort();
+      const deServidor: HerramientaServidor<Record<string, never>> = {
+        ficha: { ...fichaBase, donde: "servidor" },
+        opcionesPorDefecto: {},
+      };
+      await esperarError(
+        ejecutarHerramienta(
+          deServidor,
+          [crearPdfDePrueba()],
+          {},
+          {
+            senal: controlador.signal,
+          },
+        ),
+        "cancelado",
+      );
+      expect(pedir).not.toHaveBeenCalled();
+    });
   });
 
   it("con tope total, los archivos que juntos pasan de él fallan sin ejecutar", async () => {

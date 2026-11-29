@@ -1,4 +1,9 @@
-import type { CodigoError, Donde } from "@/herramientas/tipos";
+import type {
+  Aviso,
+  CodigoError,
+  Donde,
+  EtapaServidor,
+} from "@/herramientas/tipos";
 
 /**
  * Nombre de archivo entre comillas y aislado (U+2068 y U+2069): un nombre con
@@ -51,8 +56,6 @@ export const textos = {
   },
   herramienta: {
     volver: "Todas las herramientas",
-    noDisponible:
-      "Esta herramienta todavía no está disponible: se procesará en el servidor y esa parte aún no está lista.",
   },
   subida: {
     elegir: (varios: boolean) => (varios ? "Elige tus PDF" : "Elige un PDF"),
@@ -148,7 +151,21 @@ export const textos = {
     descargar: "Descargar",
     empezarDeNuevo: "Empezar de nuevo",
     tituloError: "No se ha podido procesar",
+    /** En qué punto va un trabajo del servidor; se lee bajo «Procesando…». */
+    etapas: {
+      subiendo: "Subiendo el archivo al servidor…",
+      "en-cola": "En cola, esperando turno…",
+      procesando: "El servidor está procesando tu archivo…",
+      descargando: "Descargando el resultado…",
+    } satisfies Record<EtapaServidor, string>,
   },
+  /** Lo que se explica junto a un resultado correcto, por su código. */
+  avisos: {
+    "original-devuelto":
+      "No hemos conseguido un archivo más ligero con todas sus páginas, así que te devolvemos el original sin cambios.",
+    "firma-invalidada":
+      "Un PDF de los que has elegido tenía una firma digital y en el resultado ya no es válida. Si necesitas la firma, usa el original.",
+  } satisfies Record<Aviso, string>,
   /** Unidades de tamaño; reciben la cifra ya formateada en español. */
   tamanos: {
     bytes: (cifra: string) => `${cifra}\u00a0B`,
@@ -171,6 +188,42 @@ export const textos = {
       descripcion:
         "Junta varios PDF en uno solo, en el orden que elijas. Arrastra o usa las flechas para ordenarlos. Si algún PDF tiene restricciones para imprimir o copiar, el resultado sale sin ellas.",
     },
+    comprimir: {
+      nombre: "Comprimir PDF",
+      descripcion:
+        "Reduce lo que pesa un PDF bajando la resolución de sus imágenes. Elige entre tres niveles.",
+    },
+  },
+  /** Opciones propias de cada herramienta. */
+  opciones: {
+    unir: {
+      /** Lo que conviene saber antes de unir. */
+      antesDeUnir:
+        "Si alguno de los PDF tiene una firma digital, en el unido deja de ser válida.",
+    },
+    comprimir: {
+      titulo: "Nivel de compresión",
+      /** Lo que conviene saber antes de subir; `paginas` es el máximo de la ficha. */
+      antesDeSubir: (paginas: number) =>
+        `No admite PDF protegidos con contraseña o con restricciones (de impresión, copia o edición) ni de más de ${paginas} páginas. Si tu PDF tiene una firma digital, en el comprimido deja de ser válida.`,
+      niveles: {
+        baja: {
+          nombre: "Baja",
+          descripcion:
+            "Reduce las imágenes de más resolución a unos 300 ppp. Apenas se nota; sirve para imprimir.",
+        },
+        media: {
+          nombre: "Media",
+          descripcion:
+            "Reduce las imágenes de más resolución a unos 150 ppp. Se lee bien en pantalla.",
+        },
+        alta: {
+          nombre: "Alta",
+          descripcion:
+            "Reduce las imágenes de más resolución a unos 72 ppp. El archivo más pequeño; las imágenes pierden detalle.",
+        },
+      },
+    },
   },
   errores: {
     "sin-archivos":
@@ -184,12 +237,24 @@ export const textos = {
       "Entre todos, los archivos pesan más de lo que admite esta herramienta.",
     "demasiadas-paginas":
       "Entre todos los archivos hay más páginas de las que admite esta herramienta.",
-    "pdf-protegido": `Uno de los PDF está protegido con contraseña. ${consejos.protegido}`,
-    "pdf-danado": `Uno de los archivos está dañado o no es un PDF válido. ${consejos.danado}`,
-    "sin-paginas": "Los archivos no tienen páginas que unir.",
+    "pdf-protegido":
+      "Uno de los PDF está protegido con contraseña o con restricciones (de impresión, copia o edición). Quítale la protección con el programa con el que se protegió, o pide una copia sin ella a quien te lo envió, y vuelve a intentarlo.",
+    "pdf-danado":
+      "Uno de los archivos está dañado o no es un PDF válido. Prueba a abrirlo y guardarlo de nuevo como PDF.",
+    "sin-paginas": "Los archivos elegidos no tienen ninguna página.",
     "sin-memoria": `Este dispositivo se ha quedado sin memoria al procesar los archivos. Prueba ${consejos.memoria}`,
+    "opciones-no-validas":
+      "Las opciones elegidas no son válidas para esta herramienta.",
     cancelado: "Se ha cancelado el proceso.",
     desconocido: "Algo ha fallado al procesar el archivo. Vuelve a intentarlo.",
+    "tiempo-agotado":
+      "El archivo ha tardado demasiado en procesarse y se ha detenido. Prueba con uno más pequeño.",
+    "subida-lenta":
+      "La subida ha tardado demasiado. Comprueba tu conexión y vuelve a intentarlo.",
+    "cola-llena":
+      "El servidor está ocupado ahora mismo. Vuelve a intentarlo en unos minutos.",
+    "trabajo-no-encontrado":
+      "El resultado ya no está disponible. Vuelve a subir el archivo.",
   } satisfies Record<CodigoError, string>,
   /**
    * Los mismos errores cuando se sabe qué archivo los causa. El nombre solo se
