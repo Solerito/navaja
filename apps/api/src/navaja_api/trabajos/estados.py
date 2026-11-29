@@ -43,6 +43,9 @@ class Trabajo:
     herramienta: str = ""
     donde: Donde = "servidor"
     tamano_bytes: int = 0
+    tiempo_maximo_s: float | None = None
+    """El de la ficha de la herramienta, si lo pone; si no (`None`), la cola usa el del
+    servidor."""
     paginas: int | None = None
     """Hoy siempre `None` (la bitácora escribe `-`): las páginas se cuentan en el proceso del
     trabajo, que aún no se las devuelve al servidor."""

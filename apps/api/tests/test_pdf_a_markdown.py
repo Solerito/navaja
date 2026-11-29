@@ -1,0 +1,636 @@
+"""Herramienta `pdf-a-markdown` (modo Rápido): ficha, conversión, topes, PDF raros y de punta a
+punta por la cola y por la API.
+
+Los PDF con texto, tablas e imágenes se generan aquí con PyMuPDF. La conversión de verdad carga
+el modelo de maquetación (onnxruntime) en el proceso de pruebas; las de punta a punta lo hacen
+en el proceso aislado del trabajo, con Landlock, seccomp y los límites cuando corren en Linux.
+"""
+
+import asyncio
+import io
+import json
+import os
+import signal
+import struct
+import subprocess
+import sys
+import textwrap
+import time
+import traceback
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import pikepdf
+import pymupdf
+import pytest
+from fastapi.testclient import TestClient
+
+from navaja_api.config import Config
+from navaja_api.herramientas.contrato import ErrorHerramienta, Resultado, ejecutar_herramienta
+from navaja_api.herramientas.pdf_a_markdown import Opciones, pdf_a_markdown, rapido
+from navaja_api.herramientas.registro import HERRAMIENTAS, obtener
+from navaja_api.main import crear_app
+from navaja_api.trabajos.cola import ColaEnMemoria
+from navaja_api.trabajos.estados import Trabajo
+from navaja_api.trabajos.proceso import ejecutar_trabajo
+
+NOMBRE = "informe-reservado-ñ-5521"
+CONTENIDO = "Zarzaparrilla"
+FIRMA_PNG = b"\x89PNG\r\n\x1a\n"
+PDF = {"Content-Type": "application/pdf"}
+
+HTML_ESTRUCTURA = f"""
+<h1>Informe anual</h1>
+<p>Primer párrafo del informe con la palabra {CONTENIDO}.</p>
+<h2>Objetivos</h2>
+<ul><li>Primer objetivo</li><li>Segundo objetivo</li><li>Tercer objetivo</li></ul>
+<p>Fin del documento.</p>
+"""
+
+
+# --- PDF de prueba -------------------------------------------------------------------------------
+
+
+def _pixmap(ancho: int = 240, alto: int = 180, rayas: bool = True) -> pymupdf.Pixmap:
+    """Imagen RGB roja; con `rayas`, con rayas azules (no es de un solo color)."""
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, ancho, alto), False)
+    pix.set_rect(pix.irect, (200, 30, 30))
+    if rayas:
+        for x in range(0, ancho, 12):
+            pix.set_rect(pymupdf.IRect(x, 0, x + 6, alto), (30, 30, 200))
+    return pix
+
+
+def _pagina_con_texto(documento: pymupdf.Document, html: str) -> pymupdf.Page:
+    pagina = documento.new_page()
+    pagina.insert_htmlbox(pymupdf.Rect(50, 50, 545, 480), html)
+    return pagina
+
+
+def pdf_estructura() -> bytes:
+    """Un título, un encabezado, una lista y una tabla con bordes, sin imágenes."""
+    documento = pymupdf.open()
+    pagina = _pagina_con_texto(documento, HTML_ESTRUCTURA)
+    filas = [["Mes", "Ventas", "Gastos", "Saldo"]] + [
+        [mes, str(100 * i), str(50 * i), str(50 * i)]
+        for i, mes in enumerate(["Enero", "Febrero", "Marzo", "Abril", "Mayo"], 1)
+    ]
+    x0, y0, ancho, alto = 60, 520, 110, 22
+    for i, fila in enumerate(filas):
+        for j, celda in enumerate(fila):
+            rect = pymupdf.Rect(
+                x0 + j * ancho, y0 + i * alto, x0 + (j + 1) * ancho, y0 + (i + 1) * alto
+            )
+            pagina.draw_rect(rect, color=(0, 0, 0), width=0.8)
+            pagina.insert_text((rect.x0 + 6, rect.y1 - 7), celda, fontsize=11)
+    return documento.tobytes()
+
+
+def pdf_con_imagenes(
+    paginas: int = 1,
+    *,
+    distintas: bool = True,
+    rect: tuple[float, float, float, float] = (100, 500, 400, 725),
+    rayas: bool = True,
+) -> bytes:
+    """Texto y una imagen por página; con `distintas`, cada página con una imagen distinta."""
+    documento = pymupdf.open()
+    for numero in range(paginas):
+        pagina = _pagina_con_texto(documento, f"<h1>Página {numero + 1}</h1><p>{CONTENIDO}</p>")
+        pix = _pixmap(240 + (12 * numero if distintas else 0), 180, rayas)
+        pagina.insert_image(pymupdf.Rect(*rect), pixmap=pix)
+    return documento.tobytes()
+
+
+def pdf_solo_texto(paginas: int = 1) -> bytes:
+    documento = pymupdf.open()
+    for numero in range(paginas):
+        _pagina_con_texto(documento, f"<h1>Página {numero + 1}</h1><p>{CONTENIDO}</p>")
+    return documento.tobytes()
+
+
+def _escribir(carpeta: Path, datos: bytes, nombre: str = "entrada.pdf") -> Path:
+    ruta = carpeta / nombre
+    ruta.write_bytes(datos)
+    return ruta
+
+
+def _convertir(carpeta: Path, datos: bytes, nombre: str = "entrada.pdf") -> Resultado:
+    entrada = _escribir(carpeta, datos, nombre)
+    return ejecutar_herramienta(pdf_a_markdown, [entrada], carpeta, Opciones())
+
+
+def _error(carpeta: Path, datos: bytes, nombre: str = "entrada.pdf") -> ErrorHerramienta:
+    with pytest.raises(ErrorHerramienta) as error:
+        _convertir(carpeta, datos, nombre)
+    return error.value
+
+
+def _archivos(carpeta: Path) -> set[str]:
+    return {ruta.relative_to(carpeta).as_posix() for ruta in carpeta.rglob("*") if ruta.is_file()}
+
+
+def _zip(ruta: Path) -> dict[str, bytes]:
+    with zipfile.ZipFile(ruta) as archivo:
+        return {nombre: archivo.read(nombre) for nombre in archivo.namelist()}
+
+
+def _sin_rastro(error: ErrorHerramienta, *textos: str) -> None:
+    assert error.__cause__ is None
+    assert error.__context__ is None
+    traza = "".join(traceback.format_exception(error))
+    for texto in textos:
+        assert texto not in str(error)
+        assert texto not in traza
+
+
+def _tamano_png(png: bytes) -> tuple[int, int]:
+    assert png.startswith(FIRMA_PNG)
+    return struct.unpack(">II", png[16:24])
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _motor_cargado() -> None:
+    """Carga el motor una vez antes de las pruebas: la primera carga del modelo tarda, y así
+    una alarma corta nunca corta una importación a medias en el proceso de pruebas."""
+    rapido._cargar_motor()
+
+
+# --- Ficha y opciones ----------------------------------------------------------------------------
+
+
+def test_esta_registrada_y_publicada() -> None:
+    assert HERRAMIENTAS["pdf-a-markdown"] is pdf_a_markdown
+    assert obtener("pdf-a-markdown") is pdf_a_markdown
+
+
+def test_la_ficha_un_pdf_de_hasta_50_mib_y_300_paginas() -> None:
+    ficha = pdf_a_markdown.ficha
+    assert ficha.donde == "servidor"
+    assert (ficha.entrada.minimo_archivos, ficha.entrada.maximo_archivos) == (1, 1)
+    assert ficha.limites.tamano_maximo_bytes == 50 * 1024 * 1024
+    assert ficha.limites.paginas_maximas == 300
+    assert pdf_a_markdown.programas == ()
+
+
+def test_declara_su_propio_tiempo_maximo_de_240_s() -> None:
+    """Con un hilo, 300 páginas de texto denso no caben en los 120 s del servidor."""
+    assert pdf_a_markdown.ficha.limites.tiempo_maximo_s == 240
+    assert HERRAMIENTAS["comprimir"].ficha.limites.tiempo_maximo_s is None
+
+
+def test_sin_opciones_todavia(tmp_path: Path) -> None:
+    assert Opciones().model_dump() == {}
+    entrada = _escribir(tmp_path, pdf_solo_texto())
+    with pytest.raises(ErrorHerramienta) as error:
+        ejecutar_herramienta(pdf_a_markdown, [entrada], tmp_path, {"modo": "preciso"})
+    assert error.value.codigo == "opciones-no-validas"
+
+
+def test_el_registro_y_la_api_no_cargan_el_motor() -> None:
+    """Ni el proceso de la API ni lo que importa el proceso del trabajo antes de aislarse
+    cargan PyMuPDF, onnxruntime o numpy: solo se importan dentro de `ejecutar`."""
+    codigo = textwrap.dedent(
+        """
+        import sys
+        import navaja_api.main, navaja_api.trabajos.proceso
+        from navaja_api.herramientas.pdf_a_markdown import pdf_a_markdown, rapido
+        pesados = ("pymupdf", "fitz", "pymupdf4llm", "onnxruntime", "numpy", "psutil")
+        print(sorted(m for m in pesados if m in sys.modules))
+        """
+    )
+    salida = subprocess.run(
+        [sys.executable, "-c", codigo], capture_output=True, text=True, check=True, timeout=60
+    )
+    assert salida.stdout.strip() == "[]"
+
+
+# --- Conversión ----------------------------------------------------------------------------------
+
+
+def test_sin_imagenes_devuelve_un_md_con_titulos_listas_y_tabla(tmp_path: Path) -> None:
+    resultado = _convertir(tmp_path, pdf_estructura())
+
+    assert resultado.nombre_sugerido == "documento.md"
+    assert resultado.tipo_mime == "text/markdown"
+    assert resultado.aviso is None
+    assert resultado.ruta == (tmp_path / "documento.md").resolve()
+    assert _archivos(tmp_path) == {"entrada.pdf", "documento.md"}
+    texto = resultado.ruta.read_text(encoding="utf-8")
+    lineas = texto.splitlines()
+    assert any(linea.startswith("# ") and "Informe anual" in linea for linea in lineas)
+    assert any(linea.startswith("## ") and "Objetivos" in linea for linea in lineas)
+    for objetivo in ("Primer objetivo", "Segundo objetivo", "Tercer objetivo"):
+        assert f"- {objetivo}" in texto
+    assert "|Mes|Ventas|Gastos|Saldo|" in texto
+    assert "|---|---|---|---|" in texto
+    assert "|Marzo|300|150|150|" in texto
+    assert CONTENIDO in texto
+    assert texto.endswith("\n") and not texto.endswith("\n\n")
+    assert "\n\n\n" not in texto
+
+
+def test_con_imagen_devuelve_un_zip_con_el_md_y_la_imagen(tmp_path: Path) -> None:
+    resultado = _convertir(tmp_path, pdf_con_imagenes())
+
+    assert resultado.nombre_sugerido == "documento.zip"
+    assert resultado.tipo_mime == "application/zip"
+    assert resultado.aviso is None
+    assert _archivos(tmp_path) == {"entrada.pdf", "documento.zip"}
+    contenido = _zip(resultado.ruta)
+    assert set(contenido) == {"documento.md", "imagenes/imagen-001.png"}
+    texto = contenido["documento.md"].decode("utf-8")
+    assert "![](imagenes/imagen-001.png)" in texto
+    assert CONTENIDO in texto
+    ancho, alto = _tamano_png(contenido["imagenes/imagen-001.png"])
+    # 300 × 225 puntos a 150 ppp.
+    assert (ancho, alto) == pytest.approx((625, 469), abs=2)
+
+
+def test_el_zip_lleva_fecha_fija_y_nombres_propios(tmp_path: Path) -> None:
+    resultado = _convertir(tmp_path, pdf_con_imagenes(2), nombre=f"{NOMBRE}.pdf")
+    with zipfile.ZipFile(resultado.ruta) as archivo:
+        entradas = archivo.infolist()
+    assert [e.filename for e in entradas] == [
+        "imagenes/imagen-001.png",
+        "imagenes/imagen-002.png",
+        "documento.md",
+    ]
+    assert all(e.date_time == (1980, 1, 1, 0, 0, 0) for e in entradas)
+    assert all(NOMBRE not in e.filename and "entrada" not in e.filename for e in entradas)
+
+
+def test_una_imagen_repetida_se_guarda_una_vez(tmp_path: Path) -> None:
+    resultado = _convertir(tmp_path, pdf_con_imagenes(3, distintas=False))
+    contenido = _zip(resultado.ruta)
+    assert set(contenido) == {"documento.md", "imagenes/imagen-001.png"}
+    assert contenido["documento.md"].decode("utf-8").count("![](imagenes/imagen-001.png)") == 3
+
+
+def test_una_imagen_diminuta_no_se_extrae(tmp_path: Path) -> None:
+    resultado = _convertir(tmp_path, pdf_con_imagenes(rect=(100, 500, 115, 515)))
+    assert resultado.nombre_sugerido == "documento.md"
+    assert resultado.aviso is None
+    assert "![](" not in resultado.ruta.read_text(encoding="utf-8")
+
+
+def test_una_imagen_de_un_solo_color_no_se_extrae(tmp_path: Path) -> None:
+    resultado = _convertir(tmp_path, pdf_con_imagenes(rayas=False))
+    assert resultado.nombre_sugerido == "documento.md"
+    assert resultado.aviso is None
+
+
+def test_un_pdf_en_blanco_da_un_md_no_vacio(tmp_path: Path, pdfs: Any) -> None:
+    resultado = _convertir(tmp_path, pdfs.con_pikepdf(2))
+    assert resultado.nombre_sugerido == "documento.md"
+    assert resultado.ruta.read_bytes() == b"\n"
+
+
+def test_no_escribe_nada_en_la_salida(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    """Ni MuPDF ni PyMuPDF4LLM ni onnxruntime escriben nada (llevarían trozos del contenido o
+    la ruta), tampoco con un PDF que MuPDF tiene que reparar."""
+    roto = pdf_solo_texto().replace(b"startxref", b"startxrof")
+    capfd.readouterr()
+    resultado = _convertir(tmp_path, roto, nombre=f"{NOMBRE}.pdf")
+    assert CONTENIDO in resultado.ruta.read_text(encoding="utf-8")
+    salida, errores = capfd.readouterr()
+    assert (salida, errores) == ("", "")
+
+
+# --- Topes ---------------------------------------------------------------------------------------
+
+
+def test_tope_de_imagenes_deja_fuera_las_demas_y_avisa(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rapido, "MAXIMO_IMAGENES", 1)
+    resultado = _convertir(tmp_path, pdf_con_imagenes(2))
+    assert resultado.aviso == "imagenes-omitidas"
+    contenido = _zip(resultado.ruta)
+    assert set(contenido) == {"documento.md", "imagenes/imagen-001.png"}
+    assert contenido["documento.md"].decode("utf-8").count("![](") == 1
+
+
+def test_tope_de_bytes_de_imagenes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rapido, "MAXIMO_BYTES_IMAGENES", 100)
+    resultado = _convertir(tmp_path, pdf_con_imagenes())
+    assert (resultado.nombre_sugerido, resultado.aviso) == ("documento.md", "imagenes-omitidas")
+    assert "![](" not in resultado.ruta.read_text(encoding="utf-8")
+    assert _archivos(tmp_path) == {"entrada.pdf", "documento.md"}
+
+
+def test_una_imagen_grande_se_pinta_a_menos_resolucion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rapido, "MAXIMO_PIXELES_IMAGEN", 40_000)
+    resultado = _convertir(tmp_path, pdf_con_imagenes())
+    ancho, alto = _tamano_png(_zip(resultado.ruta)["imagenes/imagen-001.png"])
+    assert ancho * alto <= 40_000 * 1.02
+    assert ancho > alto > 100
+
+
+def test_una_imagen_que_no_se_puede_pintar_se_deja_fuera(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Por ejemplo, una bomba de descompresión que no cabe en la memoria del trabajo."""
+
+    def sin_memoria(*_argumentos: object) -> bytes:
+        raise MemoryError
+
+    monkeypatch.setattr(rapido, "_pintar", sin_memoria)
+    resultado = _convertir(tmp_path, pdf_con_imagenes())
+    assert (resultado.nombre_sugerido, resultado.aviso) == ("documento.md", "imagenes-omitidas")
+
+
+def test_markdown_demasiado_grande(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rapido, "MAXIMO_BYTES_MARKDOWN", 10)
+    assert _error(tmp_path, pdf_solo_texto()).codigo == "desconocido"
+    assert _archivos(tmp_path) == {"entrada.pdf"}
+
+
+def test_zip_demasiado_grande_no_deja_nada(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rapido, "MAXIMO_BYTES_RESULTADO", 1000)
+    assert _error(tmp_path, pdf_con_imagenes()).codigo == "desconocido"
+    assert _archivos(tmp_path) == {"entrada.pdf"}
+
+
+def test_pagina_enorme(tmp_path: Path) -> None:
+    documento = pymupdf.open()
+    documento.new_page(width=14400, height=14400)
+    assert _error(tmp_path, documento.tobytes()).codigo == "desconocido"
+    assert _archivos(tmp_path) == {"entrada.pdf"}
+
+
+# --- Tiempo --------------------------------------------------------------------------------------
+
+
+def test_sin_tiempo_no_empieza(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rapido, "tiempo_restante", lambda: 0.0)
+    assert _error(tmp_path, pdf_solo_texto()).codigo == "tiempo-agotado"
+    assert _archivos(tmp_path) == {"entrada.pdf"}
+
+
+def test_si_se_acaba_el_tiempo_a_medias_borra_el_zip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Se acaba tras guardar la primera imagen: el `.zip` a medias no se queda."""
+    anadir = rapido._Imagenes.anadir
+    comprobar = rapido._comprobar_reloj
+    guardadas: list[str] = []
+
+    def anadir_y_apuntar(self: rapido._Imagenes, png: bytes) -> str | None:
+        ruta = anadir(self, png)
+        guardadas.append(str(ruta))
+        return ruta
+
+    def reloj(fin: float) -> None:
+        if guardadas:
+            raise rapido._TiempoAgotado
+        comprobar(fin)
+
+    monkeypatch.setattr(rapido._Imagenes, "anadir", anadir_y_apuntar)
+    monkeypatch.setattr(rapido, "_comprobar_reloj", reloj)
+    assert _error(tmp_path, pdf_con_imagenes(2)).codigo == "tiempo-agotado"
+    assert guardadas
+    assert _archivos(tmp_path) == {"entrada.pdf"}
+
+
+def test_el_plazo_deja_margen_antes_del_tiempo_del_trabajo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(rapido, "tiempo_restante", lambda: 120.0)
+    assert rapido._plazo_s() == 120.0 - rapido.MARGEN_TIEMPO_S
+    monkeypatch.setattr(rapido, "tiempo_restante", lambda: 8.0)
+    assert rapido._plazo_s() == 4.0
+
+
+@pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="Solo en POSIX")
+def test_la_alarma_corta_a_medias_y_se_retira() -> None:
+    anterior = signal.getsignal(signal.SIGALRM)
+    with pytest.raises(rapido._TiempoAgotado), rapido._alarma(0.05):
+        time.sleep(2)
+    assert signal.getsignal(signal.SIGALRM) == anterior
+    assert signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
+
+
+@pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="Solo en POSIX")
+def test_la_alarma_corta_la_conversion(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rapido, "_plazo_s", lambda: 0.05)
+    monkeypatch.setattr(rapido, "_comprobar_reloj", lambda _fin: None)
+    assert _error(tmp_path, pdf_con_imagenes(20)).codigo == "tiempo-agotado"
+    assert _archivos(tmp_path) == {"entrada.pdf"}
+
+
+# --- PDF raros -----------------------------------------------------------------------------------
+
+
+def test_un_pdf_protegido_lo_rechaza_la_validacion_comun(tmp_path: Path, pdfs: Any) -> None:
+    datos = pdfs.con_pikepdf(encryption=pikepdf.Encryption(owner="x", user=""))
+    assert _error(tmp_path, datos).codigo == "pdf-protegido"
+    assert _archivos(tmp_path) == {"entrada.pdf"}
+
+
+def test_si_mupdf_ve_mas_paginas_que_el_limite(tmp_path: Path) -> None:
+    entrada = _escribir(tmp_path, pdf_solo_texto(3))
+    with pytest.raises(ErrorHerramienta) as error:
+        rapido.convertir(entrada, tmp_path, paginas_maximas=2)
+    assert error.value.codigo == "demasiadas-paginas"
+    assert _archivos(tmp_path) == {"entrada.pdf"}
+
+
+def test_si_mupdf_no_lo_puede_abrir_pdf_danado_sin_la_ruta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pymupdf as modulo
+
+    def abrir(ruta: str, **_opciones: object) -> object:
+        raise RuntimeError(f"no se puede abrir {ruta}")
+
+    entrada = _escribir(tmp_path, pdf_solo_texto(), f"{NOMBRE}.pdf")
+    monkeypatch.setattr(modulo, "open", abrir)
+    with pytest.raises(ErrorHerramienta) as error:
+        rapido.convertir(entrada, tmp_path, paginas_maximas=300)
+    assert error.value.codigo == "pdf-danado"
+    _sin_rastro(error.value, NOMBRE, str(tmp_path))
+
+
+def test_un_fallo_inesperado_no_arrastra_la_ruta_ni_el_contenido(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fallar(*_argumentos: object, **_opciones: object) -> object:
+        raise ValueError(f"{tmp_path} {CONTENIDO}")
+
+    monkeypatch.setattr(rapido, "_extraer_imagenes", fallar)
+    error = _error(tmp_path, pdf_con_imagenes(), f"{NOMBRE}.pdf")
+    assert error.codigo == "desconocido"
+    _sin_rastro(error, NOMBRE, CONTENIDO, str(tmp_path))
+    assert _archivos(tmp_path) == {f"{NOMBRE}.pdf"}
+
+
+def test_un_pdf_que_mupdf_repara_a_cero_paginas(tmp_path: Path, pdfs: Any) -> None:
+    """Pasa la validación con qpdf pero MuPDF no ve ninguna página: no sale un resultado vacío."""
+    datos = pdfs.a_mano(
+        [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 0 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>",
+        ]
+    )
+    try:
+        resultado = _convertir(tmp_path, datos)
+    except ErrorHerramienta as error:
+        assert error.codigo in ("sin-paginas", "pdf-danado")
+        assert _archivos(tmp_path) == {"entrada.pdf"}
+    else:
+        assert resultado.ruta.stat().st_size > 0
+
+
+# --- De punta a punta ----------------------------------------------------------------------------
+
+
+def _por_la_cola(carpeta: Path, datos: bytes) -> Trabajo:
+    """Un trabajo por la cola de verdad, en su proceso aislado (en Linux, con Landlock, seccomp
+    y el límite de memoria por defecto)."""
+    carpeta.mkdir()
+    entrada = _escribir(carpeta, datos)
+    trabajo = Trabajo(
+        id="t1",
+        carpeta=carpeta,
+        funcion=ejecutar_trabajo,
+        argumentos=("pdf-a-markdown", (str(entrada),), str(carpeta), {}),
+        creado=time.monotonic(),
+        # Como lo pone el gestor: el de la ficha, que manda sobre el de la cola.
+        tiempo_maximo_s=pdf_a_markdown.ficha.limites.tiempo_maximo_s,
+    )
+
+    async def escenario() -> None:
+        cola = ColaEnMemoria(
+            simultaneos=1, capacidad=1, tiempo_maximo_s=110, al_terminar=lambda _: None
+        )
+        await cola.iniciar()
+        try:
+            cola.encolar(trabajo)
+            limite = time.monotonic() + 120
+            while trabajo.estado not in ("terminado", "error"):
+                assert time.monotonic() < limite
+                await asyncio.sleep(0.05)
+        finally:
+            await cola.detener()
+
+    asyncio.run(escenario())
+    return trabajo
+
+
+def test_por_la_cola_con_imagenes_da_un_zip(tmp_path: Path) -> None:
+    trabajo = _por_la_cola(tmp_path / "trabajo", pdf_con_imagenes(2))
+    assert trabajo.estado == "terminado", trabajo.codigo
+    assert isinstance(trabajo.resultado, Resultado)
+    assert trabajo.resultado.nombre_sugerido == "documento.zip"
+    assert trabajo.resultado.aviso is None
+    contenido = _zip(trabajo.resultado.ruta)
+    assert set(contenido) == {
+        "documento.md",
+        "imagenes/imagen-001.png",
+        "imagenes/imagen-002.png",
+    }
+    texto = contenido["documento.md"].decode("utf-8")
+    assert "![](imagenes/imagen-002.png)" in texto
+    assert CONTENIDO in texto
+
+
+def test_por_la_cola_sin_imagenes_da_un_md(tmp_path: Path) -> None:
+    trabajo = _por_la_cola(tmp_path / "trabajo", pdf_estructura())
+    assert trabajo.estado == "terminado", trabajo.codigo
+    assert isinstance(trabajo.resultado, Resultado)
+    assert trabajo.resultado.tipo_mime == "text/markdown"
+    texto = trabajo.resultado.ruta.read_text(encoding="utf-8")
+    assert "|Mes|Ventas|Gastos|Saldo|" in texto
+    assert "- Primer objetivo" in texto
+
+
+def _esperar_fin(cliente: TestClient, id_trabajo: str) -> dict[str, object]:
+    limite = time.monotonic() + 120
+    while time.monotonic() < limite:
+        estado = cliente.get(f"/api/trabajos/{id_trabajo}").json()
+        if estado["estado"] in ("terminado", "error"):
+            return estado
+        time.sleep(0.05)
+    raise AssertionError("El trabajo no terminó a tiempo")
+
+
+@pytest.mark.parametrize(
+    ("datos", "nombre", "tipo"),
+    [
+        (pdf_con_imagenes(), "documento.zip", "application/zip"),
+        (pdf_estructura(), "documento.md", "text/markdown"),
+    ],
+    ids=["zip", "md"],
+)
+def test_por_la_api_de_punta_a_punta(tmp_path: Path, datos: bytes, nombre: str, tipo: str) -> None:
+    with TestClient(crear_app(Config(carpeta_trabajos=tmp_path / "base"))) as cliente:
+        respuesta = cliente.post(
+            "/api/trabajos", params={"herramienta": "pdf-a-markdown"}, content=datos, headers=PDF
+        )
+        assert respuesta.status_code == 202
+        id_trabajo = respuesta.json()["id"]
+        # El gestor pasa a la cola el tiempo de la ficha.
+        trabajo = cliente.app.state.trabajos.obtener(id_trabajo)  # type: ignore[attr-defined]
+        assert trabajo.tiempo_maximo_s == 240
+        estado = _esperar_fin(cliente, id_trabajo)
+        assert estado["estado"] == "terminado", estado
+        assert estado["aviso"] is None
+        descarga = cliente.get(f"/api/trabajos/{id_trabajo}/resultado")
+    assert descarga.status_code == 200
+    assert descarga.headers["content-type"].split(";")[0] == tipo
+    assert f'filename="{nombre}"' in descarga.headers["content-disposition"]
+    if tipo == "application/zip":
+        with zipfile.ZipFile(io.BytesIO(descarga.content)) as archivo:
+            assert "documento.md" in archivo.namelist()
+    else:
+        assert "Informe anual" in descarga.content.decode("utf-8")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Lee /proc/self (solo Linux)")
+def test_la_conversion_cabe_en_la_memoria_del_trabajo_y_no_deja_hilos(tmp_path: Path) -> None:
+    """En un proceso nuevo, sin aislar (para poder leer /proc/self): la memoria virtual máxima
+    de una conversión con texto, tabla e imágenes deja margen bajo el límite del trabajo
+    (`NAVAJA_MEMORIA_TRABAJO_MB`, 768 MiB por defecto) y no queda ningún hilo más que el
+    principal (onnxruntime, OpenMP y OpenBLAS con uno)."""
+    documento = pymupdf.open(stream=pdf_con_imagenes(8), filetype="pdf")
+    documento.insert_pdf(pymupdf.open(stream=pdf_estructura(), filetype="pdf"))
+    entrada = _escribir(tmp_path, documento.tobytes())
+    codigo = textwrap.dedent(
+        """
+        import json, os, sys, threading
+        from pathlib import Path
+        from navaja_api.herramientas.pdf_a_markdown import rapido
+        carpeta = Path(sys.argv[2])
+        resultado = rapido.convertir(Path(sys.argv[1]), carpeta, paginas_maximas=300)
+        estado = dict(
+            linea.split(":", 1) for linea in open("/proc/self/status") if ":" in linea
+        )
+        print(json.dumps({
+            "pico_kib": int(estado["VmPeak"].split()[0]),
+            "hilos": len(os.listdir("/proc/self/task")),
+            "hilos_python": threading.active_count(),
+            "nombre": resultado.nombre_sugerido,
+        }))
+        """
+    )
+    entorno = {clave: valor for clave, valor in os.environ.items() if "THREADS" not in clave}
+    salida = subprocess.run(
+        [sys.executable, "-c", codigo, str(entrada), str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
+        env=entorno,
+    )
+    datos = json.loads(salida.stdout.strip().splitlines()[-1])
+    assert datos["nombre"] == "documento.zip"
+    assert (datos["hilos"], datos["hilos_python"]) == (1, 1), datos
+    pico_mib = datos["pico_kib"] / 1024
+    assert pico_mib < 0.85 * Config(carpeta_trabajos=tmp_path).memoria_trabajo_bytes / 2**20, (
+        f"Memoria virtual máxima: {pico_mib:.0f} MiB"
+    )

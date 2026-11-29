@@ -165,6 +165,8 @@ export const textos = {
       "No hemos conseguido un archivo más ligero con todas sus páginas, así que te devolvemos el original sin cambios.",
     "firma-invalidada":
       "Un PDF de los que has elegido tenía una firma digital y en el resultado ya no es válida. Si necesitas la firma, usa el original.",
+    "imagenes-omitidas":
+      "Algunas imágenes del PDF no están en el resultado: eran demasiadas o demasiado grandes, o no se han podido extraer.",
   } satisfies Record<Aviso, string>,
   /** Unidades de tamaño; reciben la cifra ya formateada en español. */
   tamanos: {
@@ -192,6 +194,11 @@ export const textos = {
       nombre: "Comprimir PDF",
       descripcion:
         "Reduce lo que pesa un PDF bajando la resolución de sus imágenes. Elige entre tres niveles.",
+    },
+    "pdf-a-markdown": {
+      nombre: "PDF a Markdown",
+      descripcion:
+        "Convierte un PDF en texto Markdown, con sus títulos, listas, tablas sencillas e imágenes.",
     },
   },
   /** Opciones propias de cada herramienta. */
@@ -223,6 +230,11 @@ export const textos = {
             "Reduce las imágenes de más resolución a unos 72 ppp. El archivo más pequeño; las imágenes pierden detalle.",
         },
       },
+    },
+    "pdf-a-markdown": {
+      /** Lo que conviene saber antes de subir; `paginas` es el máximo de la ficha. */
+      antesDeSubir: (paginas: number) =>
+        `No admite PDF protegidos con contraseña o con restricciones (de impresión, copia o edición) ni de más de ${paginas} páginas. Descargarás un archivo .md; si el PDF tiene imágenes, un .zip con el .md y una carpeta con las imágenes.`,
     },
   },
   errores: {

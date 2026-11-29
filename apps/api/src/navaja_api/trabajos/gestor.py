@@ -218,6 +218,7 @@ class GestorTrabajos:
             herramienta=herramienta.ficha.id,
             donde=herramienta.ficha.donde,
             tamano_bytes=tamano_bytes,
+            tiempo_maximo_s=herramienta.ficha.limites.tiempo_maximo_s,
         )
         # La reserva deja su hueco a la cola justo antes de ocuparlo el trabajo.
         del self._reservas[id_trabajo]

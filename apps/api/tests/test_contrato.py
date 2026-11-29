@@ -9,6 +9,7 @@ from typing import Any, get_args
 import pytest
 from pydantic import BaseModel, ValidationError
 
+from navaja_api.config import CADUCIDAD_S_POR_DEFECTO
 from navaja_api.herramientas.contrato import (
     MENSAJES,
     TIPOS_MIME_PERMITIDOS,
@@ -24,6 +25,10 @@ from navaja_api.herramientas.contrato import (
 from navaja_api.herramientas.registro import HERRAMIENTAS
 
 CrearPdf = Callable[..., Path]
+
+# Lo que queda, como poco, para descargar el resultado de un trabajo que acaba en su tiempo
+# máximo justo al salir de la cola.
+CADUCIDAD_MARGEN_S = 60
 
 herramientas = pytest.mark.parametrize(
     "herramienta", list(HERRAMIENTAS.values()), ids=list(HERRAMIENTAS.keys())
@@ -229,6 +234,24 @@ def test_entrada_y_limites_invalidos() -> None:
         Limites(tamano_maximo_bytes=0, paginas_maximas=1)
     with pytest.raises(ValidationError):
         Limites(tamano_maximo_bytes=1, paginas_maximas=-1)
+    for tiempo in (0, -1):
+        with pytest.raises(ValidationError):
+            Limites(tamano_maximo_bytes=1, paginas_maximas=1, tiempo_maximo_s=tiempo)
+
+
+def test_el_tiempo_maximo_de_la_ficha_es_opcional() -> None:
+    """Sin él, el trabajo usa el del servidor (`NAVAJA_TIEMPO_MAXIMO_S`)."""
+    assert Limites(tamano_maximo_bytes=1, paginas_maximas=1).tiempo_maximo_s is None
+    limites = Limites(tamano_maximo_bytes=1, paginas_maximas=1, tiempo_maximo_s=240)
+    assert limites.tiempo_maximo_s == 240
+
+
+@herramientas
+def test_el_tiempo_de_cada_herramienta_cabe_en_la_caducidad(herramienta: Herramienta[Any]) -> None:
+    """Un trabajo que tardara más que la caducidad se borraría siempre antes de terminar."""
+    tiempo = herramienta.ficha.limites.tiempo_maximo_s
+    if tiempo is not None:
+        assert tiempo + CADUCIDAD_MARGEN_S <= CADUCIDAD_S_POR_DEFECTO
 
 
 @pytest.mark.parametrize("tamano", [400, 1000, 1001, 99_999, 100_000, 100_001])

@@ -8,6 +8,7 @@ dependencies = [
     "fastapi>=0.162.4",
     "pikepdf>=10.18.3",
     "pydantic>=2.14.3",
+    "pymupdf4llm>=2.2",
     "uvicorn>=0.54.0",
 ]
 

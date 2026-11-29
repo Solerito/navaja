@@ -30,7 +30,9 @@ CodigoError = Literal[
 #   o se dejaba páginas por el camino) y se devuelve el original sin cambios.
 # - «firma-invalidada»: la entrada tenía una firma digital y el resultado es un PDF reescrito,
 #   en el que la firma ya no vale.
-Aviso = Literal["original-devuelto", "firma-invalidada"]
+# - «imagenes-omitidas»: el Markdown no lleva todas las imágenes del PDF (pasaban de los topes
+#   de número o de tamaño, o no se han podido extraer).
+Aviso = Literal["original-devuelto", "firma-invalidada", "imagenes-omitidas"]
 
 # Mensajes técnicos fijos, sin nombres de archivo. Los textos para el usuario viven en la web.
 MENSAJES: dict[CodigoError, str] = {
@@ -69,6 +71,10 @@ class Limites(BaseModel):
 
     tamano_maximo_bytes: int = Field(gt=0)
     paginas_maximas: int = Field(gt=0)
+    tiempo_maximo_s: float | None = Field(default=None, gt=0)
+    """Tiempo máximo de un trabajo de esta herramienta. Si la ficha lo pone, manda sobre el del
+    servidor (`NAVAJA_TIEMPO_MAXIMO_S`); si no, vale el del servidor. La cola lo usa para matar
+    el proceso y el proceso del trabajo, para `tiempo_restante`."""
 
 
 class Entrada(BaseModel):

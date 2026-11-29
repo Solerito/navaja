@@ -7,6 +7,7 @@ from typing import Any
 from navaja_api.herramientas.comprimir import comprimir
 from navaja_api.herramientas.contrato import Herramienta
 from navaja_api.herramientas.ejemplo_servidor import ejemplo_servidor
+from navaja_api.herramientas.pdf_a_markdown import pdf_a_markdown
 
 # La herramienta de ejemplo solo se publica si esta variable vale «1» (local, CI y pruebas):
 # en producción no debe haber una ruta que copie archivos de cualquiera.
@@ -26,7 +27,9 @@ def construir_registro(herramientas: Iterable[Herramienta[Any]]) -> dict[str, He
 
 # Todas las herramientas que existen; las pruebas de contrato las recorren todas.
 # Añadir una herramienta es crear su carpeta y apuntarla aquí.
-HERRAMIENTAS: dict[str, Herramienta[Any]] = construir_registro((ejemplo_servidor, comprimir))
+HERRAMIENTAS: dict[str, Herramienta[Any]] = construir_registro(
+    (ejemplo_servidor, comprimir, pdf_a_markdown)
+)
 
 # Las que solo se publican con `VARIABLE_EJEMPLO=1`.
 _SOLO_CON_EJEMPLO = frozenset({ejemplo_servidor.ficha.id})
