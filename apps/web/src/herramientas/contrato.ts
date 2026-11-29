@@ -1,5 +1,6 @@
 import type { ComponentType, ReactNode } from "react";
 import { textos } from "@/textos/es";
+import { esFaltaDeMemoria } from "./memoria";
 import type { Aviso, CodigoError, Donde, EtapaServidor } from "./tipos";
 
 export type { Aviso, CodigoError, Donde, EtapaServidor } from "./tipos";
@@ -23,6 +24,17 @@ export interface Ficha<D extends Donde = Donde> {
     readonly tamanoTotalMaximoBytes?: number;
     /** Sumando todos los archivos (con uno solo, las de ese archivo). */
     readonly paginasMaximas: number;
+  };
+  /**
+   * Aviso antes de empezar (no un bloqueo) cuando, sumando todos los archivos,
+   * pueden no caber en la memoria del equipo. Solo para las de navegador; se
+   * comprueba con `avisarPorMemoria` (`memoria.ts`).
+   */
+  readonly avisoMemoria?: {
+    /** Se avisa por encima de esto por cada GB que diga `navigator.deviceMemory`. */
+    readonly bytesPorGb: number;
+    /** Se avisa por encima de esto en una pantalla táctil que no dice su memoria. */
+    readonly bytesSinDato: number;
   };
 }
 
@@ -113,14 +125,54 @@ export function esDeNavegador<Opciones>(
   return herramienta.ficha.donde === "navegador";
 }
 
+export interface OpcionesError extends ErrorOptions {
+  /**
+   * Posición (desde 0) del archivo que causa el error en la lista que recibió
+   * la herramienta. Es un número a propósito: el nombre no va en el error.
+   */
+  readonly archivo?: number;
+}
+
 export class ErrorHerramienta extends Error {
   readonly codigo: CodigoError;
+  readonly archivo?: number;
 
-  constructor(codigo: CodigoError, opciones?: ErrorOptions) {
+  constructor(codigo: CodigoError, opciones?: OpcionesError) {
     super(textos.errores[codigo], opciones);
     this.name = "ErrorHerramienta";
     this.codigo = codigo;
+    if (opciones?.archivo !== undefined) {
+      this.archivo = opciones.archivo;
+    }
   }
+}
+
+/**
+ * Mensaje para la interfaz. Si el error dice qué archivo lo causa y hay texto
+ * para ese caso, lo nombra (y dice su posición si otro archivo se llama
+ * igual); si no, el mensaje general del código. `nombres` son los de los
+ * archivos en el orden en que se pasaron a la herramienta.
+ */
+export function mensajeDeError(
+  error: unknown,
+  nombres: readonly string[],
+): string {
+  if (!(error instanceof ErrorHerramienta)) {
+    return textos.errores.desconocido;
+  }
+  const { codigo, archivo } = error;
+  const nombre = archivo === undefined ? undefined : nombres[archivo];
+  if (
+    archivo !== undefined &&
+    nombre !== undefined &&
+    codigo in textos.erroresDeArchivo
+  ) {
+    const repetido = nombres.filter((otro) => otro === nombre).length > 1;
+    return textos.erroresDeArchivo[
+      codigo as keyof typeof textos.erroresDeArchivo
+    ](nombre, repetido ? archivo + 1 : undefined);
+  }
+  return error.message;
 }
 
 export function etiquetaPrivacidad(donde: Donde): string {
@@ -182,9 +234,9 @@ export async function validarEntrada(
   if (superaTamanoTotal(ficha, archivos)) {
     throw new ErrorHerramienta("total-demasiado-grande");
   }
-  // Aquí no se cuentan las páginas: hay que leer el PDF. Las cuenta cada
-  // herramienta al procesarlo (unir, en su motor). Los PDF protegidos, en la
-  // tarea 08.
+  // Aquí no se cuentan las páginas ni se mira si el PDF está protegido o
+  // dañado: hay que leerlo. Lo hace cada herramienta al procesarlo (unir, en
+  // su motor).
 }
 
 /** Si los archivos juntos pesan más de lo que admite la herramienta. */
@@ -219,7 +271,8 @@ function esResultadoValido(resultado: unknown): resultado is Resultado {
 
 /**
  * Cualquier fallo como `ErrorHerramienta`: si se ha cancelado, `cancelado`; si ya
- * lo es, tal cual; si no, `desconocido`. Lo usan los dos puntos de ejecución.
+ * lo es, tal cual; si falta memoria, `sin-memoria`; si no, `desconocido`. Lo usan
+ * los dos puntos de ejecución.
  */
 export function comoErrorHerramienta(
   error: unknown,
@@ -234,7 +287,14 @@ export function comoErrorHerramienta(
   if (error instanceof ErrorHerramienta) {
     return error;
   }
-  return new ErrorHerramienta("desconocido", { cause: error });
+  // Una herramienta que se queda sin memoria (un `RangeError` que lo dice).
+  // Si falla `File.arrayBuffer()` al leer un archivo, es un
+  // `NotReadableError` (el archivo ha cambiado o ya no está, o el navegador
+  // no puede leerlo) y queda en `desconocido`: no siempre es por memoria.
+  return new ErrorHerramienta(
+    esFaltaDeMemoria(error) ? "sin-memoria" : "desconocido",
+    { cause: error },
+  );
 }
 
 /**

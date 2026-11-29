@@ -19,14 +19,18 @@ export type CodigoError =
   /** Entre todos los archivos hay más páginas de las que admite la herramienta. */
   | "demasiadas-paginas"
   /**
-   * Está cifrado. En el servidor, de cualquier forma: también solo con contraseña
-   * de propietario (restricciones de impresión o copia), que al reescribirlo se perderían.
+   * Está cifrado. En el navegador (unir), cuando pide contraseña para abrirse o usa
+   * un cifrado que no se puede leer sin ella. En el servidor, de cualquier forma:
+   * también solo con contraseña de propietario (restricciones de impresión o copia),
+   * que al reescribirlo se perderían.
    */
   | "pdf-protegido"
   /** Dañado, o no es un PDF aunque empiece por `%PDF-`. */
   | "pdf-danado"
   /** Ninguno de los archivos tiene páginas. */
   | "sin-paginas"
+  /** El navegador se ha quedado sin memoria (archivos demasiado grandes para el equipo). */
+  | "sin-memoria"
   | "opciones-no-validas"
   | "cancelado"
   | "desconocido"

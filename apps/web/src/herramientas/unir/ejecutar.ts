@@ -1,9 +1,11 @@
 import {
   type Aviso,
+  type CodigoError,
   type Contexto,
   ErrorHerramienta,
   type Resultado,
 } from "../contrato";
+import { hablaDeMemoria } from "../memoria";
 import { ficha } from "./ficha";
 import type { PeticionUnion, RespuestaUnion } from "./protocolo";
 
@@ -55,6 +57,9 @@ function recibir(
   resolver: (unido: Unido) => void,
   rechazar: (motivo: unknown) => void,
 ): boolean {
+  if (respuesta.tipo === "en-marcha") {
+    return false;
+  }
   if (respuesta.tipo === "progreso") {
     avisarProgreso?.(respuesta.fraccion);
     return false;
@@ -62,7 +67,14 @@ function recibir(
   if (respuesta.tipo === "resultado") {
     resolver({ datos: respuesta.datos, aviso: respuesta.aviso });
   } else {
-    rechazar(new ErrorHerramienta(respuesta.codigo));
+    const { codigo, archivo } = respuesta;
+    rechazar(
+      new ErrorHerramienta(
+        codigo,
+        // La posición la pone el motor; aun así, solo se acepta si es de un archivo.
+        Number.isInteger(archivo) ? { archivo } : undefined,
+      ),
+    );
   }
   return true;
 }
@@ -76,7 +88,16 @@ function unirEnWorker(
     const worker = new Worker(new URL("./worker.ts", import.meta.url), {
       type: "module",
     });
+    /** Si el motor ya ha dicho que ha recibido el trabajo. */
+    let enMarcha = false;
+    /**
+     * Corta el worker y deja de escucharlo: un mensaje que ya estuviera en
+     * camino (un progreso tardío) no llega a la interfaz.
+     */
     const terminar = () => {
+      worker.removeEventListener("message", alRecibir);
+      worker.removeEventListener("error", alMorir);
+      worker.removeEventListener("messageerror", alNoPoderLeer);
       worker.terminate();
       senal?.removeEventListener("abort", alCancelar);
     };
@@ -85,23 +106,28 @@ function unirEnWorker(
       terminar();
       rechazar(senal?.reason);
     }
-    // Un worker que no carga o se queda sin memoria no responde: se falla.
-    const alFallar = (evento: Event) => {
+    function fallar(evento: Event, codigo: CodigoError) {
       evento.preventDefault();
       terminar();
-      rechazar(new ErrorHerramienta("desconocido"));
-    };
+      rechazar(new ErrorHerramienta(codigo));
+    }
+    function alMorir(evento: Event) {
+      fallar(evento, codigoAlMorir(evento, enMarcha));
+    }
+    // Una respuesta que no se puede leer.
+    function alNoPoderLeer(evento: Event) {
+      fallar(evento, "desconocido");
+    }
+    function alRecibir(evento: MessageEvent<RespuestaUnion>) {
+      enMarcha = true;
+      if (recibir(evento.data, contexto, resolver, rechazar)) {
+        terminar();
+      }
+    }
     senal?.addEventListener("abort", alCancelar, { once: true });
-    worker.addEventListener("error", alFallar);
-    worker.addEventListener("messageerror", alFallar);
-    worker.addEventListener(
-      "message",
-      (evento: MessageEvent<RespuestaUnion>) => {
-        if (recibir(evento.data, contexto, resolver, rechazar)) {
-          terminar();
-        }
-      },
-    );
+    worker.addEventListener("error", alMorir);
+    worker.addEventListener("messageerror", alNoPoderLeer);
+    worker.addEventListener("message", alRecibir);
     try {
       worker.postMessage(peticion, peticion.entradas);
     } catch {
@@ -110,6 +136,24 @@ function unirEnWorker(
       rechazar(new ErrorHerramienta("desconocido"));
     }
   });
+}
+
+/**
+ * Por qué ha muerto el worker sin responder. Antes de «en marcha», no ha
+ * llegado a cargar: `desconocido`. Después, el motor captura todos sus errores
+ * y siempre responde, así que lo normal es que se haya quedado sin memoria;
+ * pero solo se dice si el mensaje del error habla de memoria o no hay mensaje
+ * (algunos navegadores no lo dan). Con otro mensaje, `desconocido`.
+ */
+function codigoAlMorir(evento: Event, enMarcha: boolean): CodigoError {
+  if (!enMarcha) {
+    return "desconocido";
+  }
+  const { message } = evento as { message?: unknown };
+  const mensaje = typeof message === "string" ? message : "";
+  return mensaje === "" || hablaDeMemoria(mensaje)
+    ? "sin-memoria"
+    : "desconocido";
 }
 
 async function unirAqui(

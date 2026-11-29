@@ -33,6 +33,17 @@ describe("textos en español", () => {
       restricciones,
     );
     expect(textos.errores["pdf-protegido"]).not.toContain("Imprimir");
+    expect(textos.erroresDeArchivo["pdf-protegido"]("a.pdf")).not.toContain(
+      "Imprimir",
+    );
+  });
+
+  it("el error de archivo protegido no da por hecho que haya contraseña", () => {
+    // Unir también da `pdf-protegido` con un cifrado sin contraseña que no sabe
+    // leer: con certificado, o con filtros distintos para streams y cadenas.
+    expect(textos.erroresDeArchivo["pdf-protegido"]("a.pdf")).toContain(
+      "o de una forma que no se puede abrir aquí",
+    );
   });
 
   it("no hay ninguna cadena vacía ni con espacios sobrantes", () => {

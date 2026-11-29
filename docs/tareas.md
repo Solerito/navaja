@@ -21,8 +21,8 @@ Se cierra cuando: `docker compose up` levanta los tres contenedores sanos, la we
 
 | N.º | Tarea | Horas | Estado |
 |---|---|---|---|
-| 07 | Unir en el navegador dentro de un worker, con miniaturas y reordenar arrastrando (también táctil) | 7 | en revisión |
-| 08 | Errores claros (PDF protegido, archivo roto, demasiado grande para el móvil) y pruebas | 4 | sin integrar |
+| 07 | Unir en el navegador dentro de un worker, con miniaturas y reordenar arrastrando (también táctil) | 7 | fusionada (#11) |
+| 08 | Errores claros (PDF protegido, archivo roto, demasiado grande para el móvil) y pruebas | 4 | en revisión |
 
 ## Fase 1b: comprimir
 
@@ -73,6 +73,7 @@ Antes de publicar: informe del guardián sin hallazgos graves; un `.exe` renombr
 ## Abierto
 
 Decisión pendiente de Unai:
+- Unir y el servidor tratan distinto los PDF cifrados solo con contraseña de propietario (se abren sin pedir nada, pero con restricciones de imprimir, copiar o editar). Unir (tarea 08, [decisión 0004](decisiones/0004-unir-con-cantoo-pdf-lib.md)) los abre con la contraseña vacía y los une, y el resultado sale sin cifrar ni restricciones; el servidor (tarea 11, [decisión 0007](decisiones/0007-rechazar-cualquier-pdf-cifrado.md)) los rechaza con `pdf-protegido` porque al reescribirlos se perderían. Las dos decisiones se tomaron por separado. Decidir si se igualan y hacia qué lado.
 - Cambiar `httpx` por `httpx2` en las dependencias de desarrollo de la API. El cliente de pruebas de Starlette avisa de que `httpx` está obsoleto; `httpx2` es su sucesor oficial.
 - Declarar o no `pydantic` como dependencia directa en `apps/api/pyproject.toml`. El código la usa directamente, pero hoy solo llega a través de FastAPI.
 - Exigir o no una ABI mínima de Landlock en producción (4, para cerrar TCP, o 6, para cerrar también las señales). Hoy la API arranca con cualquier ABI y avisa al arrancar de lo que falta; el kernel recomendado es 6.12 o posterior (ABI 6).
@@ -107,11 +108,11 @@ Para cerrar la tarea 07 (a mano, en un navegador real; las pruebas automáticas 
 - Con un lector de pantalla real: las instrucciones del asa y los anuncios al coger, mover, soltar y cancelar.
 - La lista con miniaturas a 360 px de ancho.
 
-Para la tarea 08 (errores de unir), pendiente de integrar:
-- Está hecha y subida en `tarea/08-errores-unir`, sin pull request. Sale de la rama de la 07 de antes de integrar `main`: hay que integrarla sobre `main` (ya con la 07 y la 11) y abrir su pull request.
-- Ya existen en el contrato `pdf-protegido`, `pdf-danado` y `sin-paginas` (tarea 11). Unir sigue fallando con `desconocido` si entre todos los archivos no hay ninguna página; la 08 puede usar `sin-paginas` y los otros dos.
-- Las páginas se suman igual en los dos lados: entre todos los archivos, con `demasiadas-paginas` si pasan de `paginasMaximas` (unir, en su motor, con 500; el servidor, en la validación común).
-- Unir aún no pasa `password: ""`, así que un PDF cifrado solo con contraseña de propietario (se abre sin pedir nada) falla con el error genérico. Decidir si se unen y con qué mensaje, y distinguir el caso «hace falta contraseña» para decir «PDF protegido» (ver la [decisión 0004](decisiones/0004-unir-con-cantoo-pdf-lib.md)).
+Para cerrar la tarea 08 (a mano, en un navegador real; las pruebas corren en Node y happy-dom):
+- Errores de memoria de verdad en Chrome, Safari y Firefox, con archivos grandes en un móvil: que salga «sin memoria» y no «algo ha fallado», también cuando muere el worker.
+- El aviso de memoria en móviles reales: `navigator.deviceMemory` en Chrome para Android y `pointer: coarse` en Safari y Firefox de móvil.
+- Que un PDF cifrado con AES-256 (solo de propietario) se una en el navegador. En Node, pdf-lib calcula la clave (algoritmo 2.B) con el `crypto` de Node; en el navegador va por su propio código JavaScript, que las pruebas no recorren.
+- Con un lector de pantalla real: que lea el mensaje de error con el nombre del archivo, y el aviso de memoria al aparecer.
 
 Para la tarea 11 (validación) y la fase 2 (herramientas de servidor):
 - Hecho en la tarea 11: la validación común abre cada PDF con pikepdf dentro del proceso del trabajo y rechaza los dañados (`pdf-danado`), los cifrados de cualquier forma, también solo con contraseña de propietario (`pdf-protegido`, ver `docs/decisiones/0007-rechazar-cualquier-pdf-cifrado.md`), los que no tienen páginas (`sin-paginas`) y los que pasan del límite sumando todos los archivos (`demasiadas-paginas`). Las páginas se cuentan con un recorrido propio y con tope antes de `len(pdf.pages)`, contra un árbol con una misma página repetida millones de veces. `comprimir` compara las páginas de la entrada y del resultado (si no coinciden o el resultado no se puede abrir, devuelve el original con `original-devuelto`) y, si la entrada tenía una firma digital y se devuelve el comprimido, avisa con `firma-invalidada`. La página de `comprimir` lo dice antes de subir. `aislar_proceso` cuenta también los hilos del sistema (`/proc/self/task`), no solo los de Python. Queda levantada la condición de no desplegar `comprimir` sin esta tarea.

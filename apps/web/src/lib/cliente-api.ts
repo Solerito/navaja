@@ -54,8 +54,9 @@ export type EstadoConsultado =
 /**
  * Códigos del servidor que la web sabe explicar. Los demás que puede mandar
  * (`herramienta-no-encontrada`, `tipo-no-admitido`, `trabajo-no-terminado`)
- * son fallos de programación y se muestran como `desconocido`. `cancelado` es
- * solo de la web: si llegara del servidor, tampoco se acepta.
+ * son fallos de programación y se muestran como `desconocido`. `cancelado`,
+ * `sin-memoria` y `total-demasiado-grande` son solo de la web: si llegaran del
+ * servidor, tampoco se aceptan.
  */
 const CODIGOS_DEL_SERVIDOR = [
   "sin-archivos",

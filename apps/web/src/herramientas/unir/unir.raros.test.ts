@@ -4,7 +4,7 @@
  * une: número de páginas, texto de cada una (hace de marca para el orden),
  * caja visible y giro.
  */
-import { PDFDocument, PDFName } from "@cantoo/pdf-lib";
+import { PDFDocument, PDFName, type SecurityOptions } from "@cantoo/pdf-lib";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   type CodigoError,
@@ -84,12 +84,14 @@ function objetosDocumento(
 interface OpcionesClasico {
   /** Todos los offsets de la tabla xref y el startxref apuntan a sitios falsos. */
   readonly offsetsRotos?: boolean;
+  /** Entradas extra del trailer (por ejemplo, `/Encrypt` e `/ID`). */
+  readonly trailer?: string;
 }
 
 /** PDF 1.4 con tabla xref clásica. */
 function pdfClasico(
   objetos: readonly Objeto[],
-  { offsetsRotos = false }: OpcionesClasico = {},
+  { offsetsRotos = false, trailer = "" }: OpcionesClasico = {},
 ): Uint8Array<ArrayBuffer> {
   let texto = "%PDF-1.4\n%\xe2\xe3\xcf\xd3\n";
   const offsets: number[] = [];
@@ -103,7 +105,7 @@ function pdfClasico(
     const falso = offsetsRotos ? 7 : offset;
     texto += `${String(falso).padStart(10, "0")} 00000 n \n`;
   }
-  texto += `trailer\n<< /Size ${objetos.length + 1} /Root 1 0 R >>\n`;
+  texto += `trailer\n<< /Size ${objetos.length + 1} /Root 1 0 R ${trailer} >>\n`;
   texto += `startxref\n${offsetsRotos ? 3 : inicioXref}\n%%EOF\n`;
   return bytes(texto);
 }
@@ -271,6 +273,19 @@ async function codigoDeError(promesa: Promise<unknown>): Promise<CodigoError> {
   );
   expect(error).toBeInstanceOf(ErrorHerramienta);
   return (error as ErrorHerramienta).codigo;
+}
+
+/** Código y posición del archivo que señala el error. */
+async function falloDe(
+  promesa: Promise<unknown>,
+): Promise<{ codigo: CodigoError; archivo: number | undefined }> {
+  const error = await promesa.then(
+    () => undefined,
+    (motivo: unknown) => motivo,
+  );
+  expect(error).toBeInstanceOf(ErrorHerramienta);
+  const { codigo, archivo } = error as ErrorHerramienta;
+  return { codigo, archivo };
 }
 
 /** Lo que se ve de cada página debe ser igual antes y después de unir. */
@@ -512,15 +527,19 @@ describe("unir PDF dañados o protegidos", () => {
   });
 
   it("dos PDF con 0 páginas fallan en vez de inventar una página en blanco", async () => {
-    expect(await codigoDeError(unirBytes(VACIO, VACIO))).toBe("desconocido");
+    // Todos están vacíos: no se señala ninguno, y no se dice que estén dañados.
+    expect(await falloDe(unirBytes(VACIO, VACIO))).toEqual({
+      codigo: "sin-paginas",
+      archivo: undefined,
+    });
   });
 
-  it("un PDF cortado por el final (sin xref ni trailer) falla", async () => {
+  it("un PDF cortado por el final (sin xref ni trailer) falla con pdf-danado", async () => {
     const entero = await pdfConAnchos([100, 200, 300]);
     const cortado = entero.slice(0, Math.floor(entero.length * 0.95));
     expect(
-      await codigoDeError(unirBytes(cortado, await pdfConAnchos([400]))),
-    ).toBe("desconocido");
+      await falloDe(unirBytes(cortado, await pdfConAnchos([400]))),
+    ).toEqual({ codigo: "pdf-danado", archivo: 0 });
   });
 
   // FALLO: pdf-lib lee lo que puede y las páginas que no encuentra se saltan
@@ -580,10 +599,10 @@ describe("unir PDF dañados o protegidos", () => {
       contenido("ESTA"),
     ]);
     expect(
-      await codigoDeError(
-        unirBytes(huerfano, pdfClasico(objetosDocumento([{ marca: "B" }]))),
+      await falloDe(
+        unirBytes(pdfClasico(objetosDocumento([{ marca: "B" }])), huerfano),
       ),
-    ).toBe("desconocido");
+    ).toEqual({ codigo: "pdf-danado", archivo: 1 });
   });
 
   it("un árbol de páginas con un ciclo falla sin quedarse colgado", async () => {
@@ -592,9 +611,10 @@ describe("unir PDF dañados o protegidos", () => {
       "<< /Type /Pages /Kids [3 0 R 2 0 R] /Count 2 >>",
       "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
     ]);
-    expect(
-      await codigoDeError(unirBytes(ciclo, await pdfConAnchos([100]))),
-    ).toBe("desconocido");
+    expect(await falloDe(unirBytes(ciclo, await pdfConAnchos([100])))).toEqual({
+      codigo: "pdf-danado",
+      archivo: 0,
+    });
   });
 
   it("un árbol que repite nodos para aparentar billones de páginas se corta por el límite, y rápido", async () => {
@@ -618,35 +638,137 @@ describe("unir PDF dañados o protegidos", () => {
     ).toBe("demasiadas-paginas");
   });
 
-  it("basura con cabecera %PDF- falla con un error", async () => {
-    const basura = bytes(`%PDF-1.7\n${"\x00\xff".repeat(2000)}`);
-    expect(
-      await codigoDeError(unirBytes(basura, await pdfConAnchos([100]))),
-    ).toBe("desconocido");
-  });
-
-  it("cifrado solo con contraseña de propietario: falla, no devuelve páginas en blanco", async () => {
-    const documento = await PDFDocument.create();
-    documento.addPage([300, 300]);
-    documento.encrypt({ ownerPassword: "propietario-de-prueba" });
-    const cifrado = await documento.save();
-    // Hasta la tarea 08 sale el error genérico (ver la decisión 0004).
-    expect(
-      await codigoDeError(unirBytes(cifrado, await pdfConAnchos([100]))),
-    ).toBe("desconocido");
-  });
-
-  it("cifrado con contraseña para abrirlo falla con un error", async () => {
-    const documento = await PDFDocument.create();
-    documento.addPage([300, 300]);
-    documento.encrypt({
-      ownerPassword: "propietario-de-prueba",
-      userPassword: "usuario-de-prueba",
+  it.each([
+    ["solo la cabecera", bytes("%PDF-1.4\n")],
+    [
+      "texto con la cabecera delante",
+      bytes("%PDF-1.7\nHola, esto es texto.\n"),
+    ],
+    ["basura binaria", bytes(`%PDF-1.7\n${"\x00\xff".repeat(2000)}`)],
+    [
+      "un ZIP con la cabecera delante",
+      bytes(`%PDF-1.7\nPK\x03\x04${"\x00".repeat(200)}PK\x05\x06`),
+    ],
+    [
+      "un trailer cuyo /Root no es un catálogo",
+      pdfClasico(["<< /Type /Pages /Kids [] /Count 0 >>"]),
+    ],
+    ["un catálogo sin /Pages", pdfClasico(["<< /Type /Catalog >>", FUENTE])],
+  ])("%s: pdf-danado, señalando ese archivo", async (_caso, roto) => {
+    const bueno = await pdfConAnchos([100]);
+    expect(await falloDe(unirBytes(bueno, roto, bueno))).toEqual({
+      codigo: "pdf-danado",
+      archivo: 1,
     });
-    const cifrado = await documento.save();
+  });
+});
+
+/** Cifra un PDF con pdf-lib, como lo haría cualquier programa que pone contraseñas. */
+async function cifrar(
+  datos: Uint8Array,
+  opciones: SecurityOptions,
+): Promise<Uint8Array> {
+  const documento = await PDFDocument.load(datos);
+  documento.encrypt(opciones);
+  return documento.save({ useObjectStreams: false });
+}
+
+/** Si los bytes contienen el texto tal cual (sin cifrar). */
+function contieneEnClaro(datos: Uint8Array, texto: string): boolean {
+  return String.fromCharCode(...datos).includes(texto);
+}
+
+const ALGORITMOS = ["RC4-40", "RC4-128", "AES-128", "AES-256"] as const;
+
+describe("unir PDF cifrados", () => {
+  it.each(ALGORITMOS)(
+    "cifrado solo con contraseña de propietario (%s): se une con su texto y sale sin cifrar",
+    async (algoritmo) => {
+      const original = pdfClasico(
+        objetosDocumento([{ marca: "CIFRADO-UNO" }, { marca: "CIFRADO-DOS" }]),
+      );
+      const cifrado = await cifrar(original, {
+        ownerPassword: "propietario-de-prueba",
+        permissions: { copying: false, modifying: false, printing: false },
+        algorithm: algoritmo,
+        allowWeakCryptography: true,
+      });
+      // De verdad está cifrado: el texto no se ve en los bytes y pdf-lib no lo
+      // abre sin contraseña, pero un lector lo abre sin pedirla.
+      expect(contieneEnClaro(cifrado, "CIFRADO-UNO")).toBe(false);
+      await expect(PDFDocument.load(cifrado)).rejects.toThrow();
+      expect((await verConPdfjs(cifrado)).map(({ texto }) => texto)).toEqual([
+        "CIFRADO-UNO",
+        "CIFRADO-DOS",
+      ]);
+
+      const resultado = await unirBytes(
+        pdfClasico(objetosDocumento([{ marca: "ANTES" }])),
+        cifrado,
+      );
+      // pdf.js lee el texto: no son páginas en blanco.
+      expect(await textos(resultado)).toEqual([
+        "ANTES",
+        "CIFRADO-UNO",
+        "CIFRADO-DOS",
+      ]);
+      // El resultado no está cifrado: se abre sin contraseña y sin /Encrypt.
+      const salida = await PDFDocument.load(await resultado.arrayBuffer());
+      expect(salida.isEncrypted).toBe(false);
+      expect(salida.context.trailerInfo.Encrypt).toBeUndefined();
+    },
+  );
+
+  it.each(ALGORITMOS)(
+    "cifrado con contraseña para abrirlo (%s): pdf-protegido, señalando ese archivo",
+    async (algoritmo) => {
+      const cifrado = await cifrar(await pdfConAnchos([300]), {
+        ownerPassword: "propietario-de-prueba",
+        userPassword: "usuario-de-prueba",
+        algorithm: algoritmo,
+        allowWeakCryptography: true,
+      });
+      expect(
+        await falloDe(
+          unirBytes(
+            await pdfConAnchos([100]),
+            cifrado,
+            await pdfConAnchos([1]),
+          ),
+        ),
+      ).toEqual({ codigo: "pdf-protegido", archivo: 1 });
+    },
+  );
+
+  it("cifrado con certificado (un filtro que no es /Standard): pdf-protegido", async () => {
+    const conCertificado = pdfClasico(
+      [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+        "<< /Filter /Adobe.PubSec /SubFilter /adbe.pkcs7.s5 /V 4 /Length 128 >>",
+      ],
+      { trailer: "/Encrypt 4 0 R /ID [<0123456789abcdef> <0123456789abcdef>]" },
+    );
     expect(
-      await codigoDeError(unirBytes(await pdfConAnchos([100]), cifrado)),
-    ).toBe("desconocido");
+      await falloDe(unirBytes(conCertificado, await pdfConAnchos([100]))),
+    ).toEqual({ codigo: "pdf-protegido", archivo: 0 });
+  });
+
+  it("cifrado solo de propietario pero con el árbol de páginas roto: pdf-danado, no protegido", async () => {
+    const huerfano = pdfClasico([
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [4 0 R 99 0 R] /Count 2 >>",
+      FUENTE,
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>",
+      contenido("ESTA"),
+    ]);
+    const cifrado = await cifrar(huerfano, {
+      ownerPassword: "propietario-de-prueba",
+    });
+    expect(
+      await falloDe(unirBytes(await pdfConAnchos([100]), cifrado)),
+    ).toEqual({ codigo: "pdf-danado", archivo: 1 });
   });
 });
 
@@ -894,6 +1016,105 @@ describe("unir en un worker: cancelar y fallos", () => {
     ).toBe("desconocido");
     expect(WorkerManual.instancias[0].terminado).toBe(true);
   });
+
+  it.each([
+    ["sin haber empezado (no ha cargado)", false, undefined, "desconocido"],
+    ["después de empezar, sin mensaje", true, undefined, "sin-memoria"],
+    [
+      "después de empezar, con un mensaje de memoria (Chrome)",
+      true,
+      "Uncaught RangeError: Array buffer allocation failed",
+      "sin-memoria",
+    ],
+    [
+      "después de empezar, con un mensaje de memoria (Firefox)",
+      true,
+      "out of memory",
+      "sin-memoria",
+    ],
+    [
+      "después de empezar, con otro mensaje",
+      true,
+      "Uncaught TypeError: x is not a function",
+      "desconocido",
+    ],
+  ] as const)(
+    "si el worker muere %s: %s, y se termina",
+    async (_caso, empezado, mensaje, esperado) => {
+      usarWorkerManual();
+      const promesa = ejecutarHerramienta(unir, await dosPdf(), {});
+      await vi.waitFor(() => expect(WorkerManual.instancias).toHaveLength(1));
+      const [worker] = WorkerManual.instancias;
+      if (empezado) {
+        worker.responder({ tipo: "en-marcha" });
+        worker.responder({ tipo: "progreso", fraccion: 1 / 3 });
+      }
+      // Como un `ErrorEvent`: el navegador pone ahí el mensaje del error.
+      const evento = Object.assign(new Event("error", { cancelable: true }), {
+        message: mensaje,
+      });
+      worker.dispatchEvent(evento);
+      expect(await codigoDeError(promesa)).toBe(esperado);
+      expect(worker.terminado).toBe(true);
+      // Se gestiona aquí: el navegador no lo da por un error sin capturar.
+      expect(evento.defaultPrevented).toBe(true);
+    },
+  );
+
+  it("un progreso que llega después del resultado no avisa a la interfaz", async () => {
+    usarWorkerManual();
+    const avisarProgreso = vi.fn();
+    const promesa = ejecutarHerramienta(
+      unir,
+      await dosPdf(),
+      {},
+      {
+        avisarProgreso,
+      },
+    );
+    await vi.waitFor(() => expect(WorkerManual.instancias).toHaveLength(1));
+    const [worker] = WorkerManual.instancias;
+    worker.responder({ tipo: "en-marcha" });
+    worker.responder({ tipo: "resultado", datos: new Uint8Array([1]) });
+    await promesa;
+    // Un mensaje que ya estaba en la cola cuando se terminó el worker.
+    worker.dispatchEvent(
+      new MessageEvent("message", {
+        data: { tipo: "progreso", fraccion: 0.5 },
+      }),
+    );
+    expect(avisarProgreso).not.toHaveBeenCalled();
+  });
+
+  it("la posición del archivo que manda el worker llega al error", async () => {
+    usarWorkerManual();
+    const promesa = ejecutarHerramienta(unir, await dosPdf(), {});
+    await vi.waitFor(() => expect(WorkerManual.instancias).toHaveLength(1));
+    WorkerManual.instancias[0].responder({
+      tipo: "error",
+      codigo: "pdf-protegido",
+      archivo: 1,
+    });
+    expect(await falloDe(promesa)).toEqual({
+      codigo: "pdf-protegido",
+      archivo: 1,
+    });
+  });
+
+  it("una posición que no es un número entero se descarta", async () => {
+    usarWorkerManual();
+    const promesa = ejecutarHerramienta(unir, await dosPdf(), {});
+    await vi.waitFor(() => expect(WorkerManual.instancias).toHaveLength(1));
+    WorkerManual.instancias[0].responder({
+      tipo: "error",
+      codigo: "pdf-danado",
+      archivo: 0.5,
+    });
+    expect(await falloDe(promesa)).toEqual({
+      codigo: "pdf-danado",
+      archivo: undefined,
+    });
+  });
 });
 
 describe("el módulo del worker", () => {
@@ -919,7 +1140,10 @@ describe("el módulo del worker", () => {
         expect(
           enviados
             .slice(antes)
-            .some(({ respuesta }) => respuesta.tipo !== "progreso"),
+            .some(
+              ({ respuesta }) =>
+                respuesta.tipo === "resultado" || respuesta.tipo === "error",
+            ),
         ).toBe(true),
       );
     };
@@ -943,24 +1167,50 @@ describe("el módulo del worker", () => {
     expect(final.transfer).toEqual([final.respuesta.datos.buffer]);
     const vista = await verConPdfjs(final.respuesta.datos);
     expect(vista.map(({ caja }) => caja[2])).toEqual([100, 200, 300]);
-    const progresos = enviados
+    // Primero «en marcha», antes de leer nada; luego solo progreso.
+    const [primero, ...progresos] = enviados
       .slice(0, -1)
       .map(({ respuesta }) => respuesta.tipo);
+    expect(primero).toBe("en-marcha");
     expect(progresos.length).toBeGreaterThan(0);
     expect(new Set(progresos)).toEqual(new Set(["progreso"]));
   });
 
-  it("si falla, solo manda el código: ni mensaje ni contenido del archivo", async () => {
+  it("si falla, solo manda el código y la posición: ni mensaje ni contenido del archivo", async () => {
     const { enviados, pedir } = await cargarWorker();
     await pedir({
       entradas: [
-        bytes("%PDF-1.7\nCONTENIDO-SECRETO-DE-PRUEBA\n").buffer,
         (await pdfConAnchos([100])).slice().buffer,
+        bytes("%PDF-1.7\nCONTENIDO-SECRETO-DE-PRUEBA\n").buffer,
       ],
       paginasMaximas: 500,
     });
     const final = enviados.at(-1);
-    expect(final?.respuesta).toEqual({ tipo: "error", codigo: "desconocido" });
+    expect(final?.respuesta).toEqual({
+      tipo: "error",
+      codigo: "pdf-danado",
+      archivo: 1,
+    });
     expect(JSON.stringify(enviados)).not.toContain("SECRETO");
+  });
+
+  it("si un archivo pide contraseña, manda pdf-protegido con su posición", async () => {
+    const { enviados, pedir } = await cargarWorker();
+    const cifrado = await cifrar(await pdfConAnchos([100]), {
+      ownerPassword: "propietario-de-prueba",
+      userPassword: "usuario-de-prueba",
+    });
+    await pedir({
+      entradas: [
+        cifrado.slice().buffer,
+        (await pdfConAnchos([1])).slice().buffer,
+      ],
+      paginasMaximas: 500,
+    });
+    expect(enviados.at(-1)?.respuesta).toEqual({
+      tipo: "error",
+      codigo: "pdf-protegido",
+      archivo: 0,
+    });
   });
 });

@@ -57,7 +57,11 @@ async function codigoDeError(promesa: Promise<unknown>): Promise<CodigoError> {
 /** Worker de mentira: atiende la petición en el mismo hilo con el protocolo real. */
 class WorkerFalso extends EventTarget {
   static instancias: WorkerFalso[] = [];
-  static modo: "normal" | "falla" | "callado" = "normal";
+  /**
+   * - falla: muere sin haber dicho nada (no ha llegado a cargar).
+   * - muere: dice que ha empezado y muere sin responder (sin memoria).
+   */
+  static modo: "normal" | "falla" | "muere" | "callado" = "normal";
   terminado = false;
   readonly opciones: WorkerOptions | undefined;
 
@@ -70,6 +74,15 @@ class WorkerFalso extends EventTarget {
   postMessage(peticion: PeticionUnion) {
     if (WorkerFalso.modo === "falla") {
       queueMicrotask(() => this.dispatchEvent(new Event("error")));
+      return;
+    }
+    if (WorkerFalso.modo === "muere") {
+      queueMicrotask(() => {
+        this.dispatchEvent(
+          new MessageEvent("message", { data: { tipo: "en-marcha" } }),
+        );
+        this.dispatchEvent(new Event("error", { cancelable: true }));
+      });
       return;
     }
     if (WorkerFalso.modo === "callado") {
@@ -150,17 +163,20 @@ describe("unir", () => {
     ).toBe("demasiadas-paginas");
   });
 
-  it("un PDF roto falla con un error, sin quedarse colgado", async () => {
+  it("un PDF roto falla con pdf-danado y dice cuál es, sin quedarse colgado", async () => {
     const roto = new File(
       [new TextEncoder().encode("%PDF-1.7\nesto no es un PDF de verdad\n")],
       "roto.pdf",
       { type: "application/pdf" },
     );
-    expect(
-      await codigoDeError(
-        ejecutarHerramienta(unir, [roto, await pdfConPaginas([100])], {}),
-      ),
-    ).toBe("desconocido");
+    const error = await ejecutarHerramienta(
+      unir,
+      [await pdfConPaginas([100]), roto],
+      {},
+    ).catch((motivo: unknown) => motivo);
+    expect(error).toBeInstanceOf(ErrorHerramienta);
+    expect((error as ErrorHerramienta).codigo).toBe("pdf-danado");
+    expect((error as ErrorHerramienta).archivo).toBe(1);
   });
 
   it("se cancela a medias si se aborta la señal", async () => {
@@ -500,7 +516,7 @@ describe("unir en un worker", () => {
     expect(WorkerFalso.instancias[0].terminado).toBe(true);
   });
 
-  it("si el worker falla (no carga, sin memoria), da error y no se queda colgado", async () => {
+  it("si el worker no llega a cargar, da desconocido y no se queda colgado", async () => {
     usarWorkerFalso("falla");
     expect(
       await codigoDeError(
@@ -511,6 +527,20 @@ describe("unir en un worker", () => {
         ),
       ),
     ).toBe("desconocido");
+    expect(WorkerFalso.instancias[0].terminado).toBe(true);
+  });
+
+  it("si el worker muere después de empezar, da sin-memoria y se termina", async () => {
+    usarWorkerFalso("muere");
+    expect(
+      await codigoDeError(
+        ejecutarHerramienta(
+          unir,
+          [await pdfConPaginas([100]), await pdfConPaginas([200])],
+          {},
+        ),
+      ),
+    ).toBe("sin-memoria");
     expect(WorkerFalso.instancias[0].terminado).toBe(true);
   });
 

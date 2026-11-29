@@ -18,7 +18,8 @@ const PROFUNDIDAD_MAXIMA = 64;
  * mismas páginas. pdf-lib se salta en silencio lo que no entiende (una hoja
  * sin `/Type /Page`, un `/Kids` que apunta a un objeto que no está, un
  * archivo cortado): unir así daría un PDF al que le faltan páginas sin avisar.
- * Como pdf.js, aquí es página todo nodo sin `/Kids`. Si no cuadra, se falla.
+ * Como pdf.js, aquí es página todo nodo sin `/Kids`. Si no cuadra, el
+ * archivo está dañado (`pdf-danado`; el motor añade cuál es).
  */
 export function comprobarArbolDePaginas(
   documento: PDFDocument,
@@ -28,7 +29,7 @@ export function comprobarArbolDePaginas(
   const raiz = context.trailerInfo.Root;
   const catalogo = raiz === undefined ? undefined : context.lookup(raiz);
   if (!(catalogo instanceof PDFDict)) {
-    throw new FalloUnion("desconocido");
+    throw new FalloUnion("pdf-danado");
   }
 
   let hojas = 0;
@@ -40,7 +41,7 @@ export function comprobarArbolDePaginas(
       ancestros.has(nodo) ||
       profundidad > PROFUNDIDAD_MAXIMA
     ) {
-      throw new FalloUnion("desconocido");
+      throw new FalloUnion("pdf-danado");
     }
     const hijos = nodo.lookup(KIDS);
     if (!(hijos instanceof PDFArray)) {
@@ -59,6 +60,6 @@ export function comprobarArbolDePaginas(
   visitar(catalogo.get(PAGES), 0);
 
   if (hojas !== documento.getPageCount()) {
-    throw new FalloUnion("desconocido");
+    throw new FalloUnion("pdf-danado");
   }
 }
