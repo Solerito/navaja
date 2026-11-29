@@ -27,11 +27,11 @@ def _esperar_fin(cliente: TestClient, id_trabajo: str) -> None:
 
 
 def _registros_del_servidor(caplog: pytest.LogCaptureFixture) -> str:
-    """Todo lo registrado menos lo del cliente de pruebas (httpx), que no es el servidor."""
+    """Todo lo registrado menos lo del cliente de pruebas (httpx2), que no es el servidor."""
     return "\n".join(
         f"{r.name} {r.getMessage()}"
         for r in caplog.records
-        if not r.name.startswith(("httpx", "httpcore"))
+        if not r.name.startswith(("httpx2", "httpcore2"))
     )
 
 

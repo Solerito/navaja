@@ -23,7 +23,7 @@ Se cierra cuando: `docker compose up` levanta los tres contenedores sanos, la we
 |---|---|---|---|
 | 07 | Unir en el navegador dentro de un worker, con miniaturas y reordenar arrastrando (también táctil) | 7 | fusionada (#11) |
 | 08 | Errores claros (PDF protegido, archivo roto, demasiado grande para el móvil) y pruebas | 4 | fusionada (#12) |
-| 08b | Unir rechaza cualquier PDF cifrado, como el servidor | 2 | en revisión |
+| 08b | Unir rechaza cualquier PDF cifrado, como el servidor | 2 | fusionada (#13) |
 
 La 08b sale de una decisión del 2026-11-29: unir rechaza con `pdf-protegido` cualquier PDF cifrado, también si solo tiene contraseña de propietario (restricciones de imprimir, copiar o editar), igual que el servidor, y ya no descifra en el navegador. Ver las decisiones [0004](decisiones/0004-unir-con-cantoo-pdf-lib.md) y [0007](decisiones/0007-rechazar-cualquier-pdf-cifrado.md).
 
@@ -74,12 +74,6 @@ Antes de publicar: informe del guardián sin hallazgos graves; un `.exe` renombr
 | Proteger o quitar contraseña | Navegador si es viable, si no servidor | qpdf / pikepdf | 8 a 10 |
 
 ## Abierto
-
-Decisión pendiente de Unai:
-- Cambiar `httpx` por `httpx2` en las dependencias de desarrollo de la API. El cliente de pruebas de Starlette avisa de que `httpx` está obsoleto; `httpx2` es su sucesor oficial.
-- Declarar o no `pydantic` como dependencia directa en `apps/api/pyproject.toml`. El código la usa directamente, pero hoy solo llega a través de FastAPI.
-- Exigir o no una ABI mínima de Landlock en producción (4, para cerrar TCP, o 6, para cerrar también las señales). Hoy la API arranca con cualquier ABI y avisa al arrancar de lo que falta; el kernel recomendado es 6.12 o posterior (ABI 6).
-- Reconstruir y publicar las imágenes una vez por semana (`schedule:` en `ci.yml`), para que Ghostscript reciba los parches de seguridad de Debian aunque no haya cambios en el repo.
 
 Sin tarea asignada:
 - El 404 de un id desconocido es la página de error vacía de Next (`__next_error__`). Sin JavaScript sale en blanco y sin `<title>`.
@@ -134,9 +128,9 @@ Para la tarea 11 (validación) y la fase 2 (herramientas de servidor):
 Aislamiento de los trabajos (hecho en la tarea 10; ver `docs/decisiones/0006-aislar-los-trabajos-con-landlock-y-seccomp.md` y `docs/arquitectura.md`, «El proceso de cada trabajo»):
 - Landlock, seccomp (sin `setsid`, `setpgid`, `inotify`, `fanotify`, `socket`, `socketpair` ni `io_uring_setup`) y `PR_SET_CHILD_SUBREAPER` en el proceso de cada trabajo, que además cierra los descriptores heredados (la tubería del resource tracker); el servidor mata a todos sus descendientes antes de matarlo a él. Solo en Linux.
 - Las pruebas de Landlock, de seccomp y de los nietos solo corren en Linux: se comprobarán por primera vez en la CI (job API, en el runner) y dentro del contenedor en el job Contenedores (la compresión de punta a punta del script).
-- Si el kernel no tiene Landlock, la API no arranca. Para arrancar igualmente hay que poner `NAVAJA_PERMITIR_SIN_LANDLOCK=1` en el servicio `api` (no está en ningún compose). Antes de desplegar (tarea 21), comprobar que el kernel del servidor y Docker lo permiten: si los registros de la API dicen «Landlock sin red», el kernel es anterior a la ABI 4 y los trabajos pueden abrir conexiones TCP.
-- Con ABI anterior a la 6 (kernel 6.12), un trabajo aún puede mandar señales a otros procesos del mismo usuario, también al servidor. Lo impide Landlock con ABI 6, que se aplica si el kernel la tiene; si no, la API lo avisa al arrancar («Landlock sin señales»). La API registra siempre la ABI al arrancar («Landlock: ABI N.»).
-- El filtro de seccomp solo conoce x86_64 y aarch64. En otra arquitectura no se pone (sigue el subreaper, que alcanza a los nietos mientras el proceso del trabajo vive) y la API lo avisa al arrancar.
+- Si el kernel no tiene Landlock o lo tiene con una ABI anterior a la 6 (kernel 6.12), la API no arranca: con ABI menor que 6, un trabajo podría mandar señales a otros procesos del mismo usuario, también al servidor (se exige desde el 2026-11-29). Para arrancar igualmente hay que poner `NAVAJA_PERMITIR_SIN_LANDLOCK=1` en el servicio `api` (no está en ningún compose); entonces la API avisa de lo que falta («Landlock sin red» con ABI menor que 4, «Landlock sin señales» con ABI menor que 6). La API registra siempre la ABI al arrancar («Landlock: ABI N.»).
+- Antes de desplegar (tarea 21), comprobar que el kernel del servidor y Docker lo permiten: la API debe arrancar sin la variable y registrar una ABI 6 o mayor.
+- El filtro de seccomp solo conoce x86_64 y aarch64. En otra arquitectura la API no arranca (desde el 2026-11-29), salvo con `NAVAJA_PERMITIR_SIN_LANDLOCK=1`: entonces el filtro no se pone (sigue el subreaper, que alcanza a los nietos mientras el proceso del trabajo vive) y la API lo avisa al arrancar.
 - Pendiente de comprobar en el contenedor: que con `--no-install-recommends` no falten las fuentes estándar (`fonts-urw-base35`) al comprimir un PDF con fuentes sin incrustar.
 - Opcional: usar `pidfd_open` y `pidfd_send_signal` en `matar_descendientes` para cerrar del todo la reutilización de un PID entre que se lee `/proc` y se manda la señal.
 
@@ -162,6 +156,7 @@ Para la tarea 19 (extremo a extremo y accesibilidad):
 - Comprobar en una navegación real con `<Link>` que el flujo vuelve a cero al ocultarse con `<Activity>`.
 
 Para la tarea 21 (despliegue):
+- Reconstruir y publicar las imágenes una vez por semana para que Ghostscript reciba los parches de Debian, con una etiqueta nueva por reconstrucción (la `sha-` de un push no se reescribe) y decidir cómo la recoge el servidor.
 - Comprobar que `docker info` no avisa de que falta el límite de swap y que `memory.swap.max` del contenedor de la API vale 0. Si el kernel no cuenta la swap, Docker ignora `memswap_limit` y el tmpfs de los trabajos podría acabar en la swap.
 - `docker.service` hereda `LimitCORE=infinity`; por eso compose pone `ulimits core: 0`. Comprobar que dentro de los contenedores `ulimit -c` da 0.
 - Comprobar a mano que Caddy no corta una descarga larga: un resultado descargado a través del proxy con `curl --limit-rate` durante más de 2 minutos debe llegar entero. Caddy ya no tiene `read_body` ni `write` (en Go cuentan desde el principio de la petición y cortaban la descarga, que además gasta la única descarga del resultado); lo fija `test_caddy_no_corta_las_descargas_largas`. La CI no lo hace porque alargaría el job de contenedores más de 2 minutos por una sola comprobación.

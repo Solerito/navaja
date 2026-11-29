@@ -48,7 +48,7 @@ Web, desde `apps/web` (Node 24 o superior):
 API, desde `apps/api` (Python 3.13 con uv):
 - `uv sync`: instalar dependencias.
 - `uv run uvicorn navaja_api.main:app --reload`: servidor de desarrollo.
-- `uv run ruff check .`, `uv run ruff format --check .` y `uv run pytest`: comprobación completa.
+- `uv run ruff check .`, `uv run ruff format --check .` y `uv run pytest`: comprobación completa. En Linux, las pruebas necesitan Landlock ABI 6 (kernel 6.12 o posterior).
 
 Docker, desde `infra/` (en el equipo de desarrollo no hay Docker; lo comprueba la CI):
 - `docker compose up --build`: local. Construye las dos imágenes desde el repo (Compose añade `compose.override.yaml`) y publica solo el proxy, en http://127.0.0.1:8080.
@@ -86,7 +86,7 @@ CI, en `.github/workflows/ci.yml`: `Web` (`npm run verificar`) y `API` (ruff y p
 - Los errores de la API son siempre `{"codigo": "..."}`. La subida es el cuerpo crudo de la petición: ni `UploadFile` ni `python-multipart`, que pasarían por `/tmp`. El proceso de un trabajo responde en JSON, nunca en pickle (ver `docs/decisiones/0005-trabajos-en-proceso-aparte-y-descarga-unica.md`).
 - El proceso de cada trabajo se aísla con Landlock, seccomp y subreaper en `seguridad/aislamiento.py` (ver `docs/decisiones/0006-aislar-los-trabajos-con-landlock-y-seccomp.md`). Solo vale con un hilo: si al aislarse hay otro vivo, el trabajo falla, así que nada arranca hilos antes de `aislar_proceso`.
 - El trabajo no lee `/proc` ni nada fuera de su carpeta y de las rutas de `aislamiento.py`, y no tiene sockets, inotify, fanotify ni io_uring. Una herramienta que necesite otra ruta o alguna de esas llamadas exige revisar Landlock o el filtro de seccomp, con su prueba.
-- En Linux, sin Landlock la API no arranca, salvo con `NAVAJA_PERMITIR_SIN_LANDLOCK=1`. Esa variable no va en ningún compose; `infraestructura.test.ts` lo comprueba.
+- En Linux, sin Landlock, con ABI menor que 6 o sin filtro de seccomp para la arquitectura la API no arranca, salvo con `NAVAJA_PERMITIR_SIN_LANDLOCK=1`. Esa variable no va en ningún compose; `infraestructura.test.ts` lo comprueba.
 - Una herramienta declara en `programas` los programas externos que lanza (`comprimir`: `gs`). Sus pruebas usan los fixtures `requerir_programas` o `ghostscript`: se saltan sin el programa y fallan si la variable `CI` está definida. El job API de la CI y la imagen de la API instalan Ghostscript.
 - Ghostscript, siempre con `-dSAFER`, con el entorno propio de la herramienta (nunca el del servidor ni `GS_OPTIONS`) y con un tope sacado de `tiempo_restante` (`herramientas/plazo.py`), por debajo del tiempo del trabajo.
 - En la API, un PDF se abre siempre con `abrir_pdf` (`seguridad/validacion.py`), nunca con `pikepdf.open`, y solo dentro del proceso del trabajo: corta los avisos y el registro de qpdf (llevan la ruta y trozos del contenido) y abre sin `inherit_page_attributes`. Sus excepciones llevan la ruta: se pasan a un código fuera del `except`, sin registrarlas ni encadenarlas. En una entrada, `len(pdf.pages)` solo después de la validación común (que cuenta antes con un recorrido con tope): con una página repetida millones de veces gasta gigas antes de poder mirar el límite.

@@ -140,7 +140,7 @@ def test_un_pdf_raro_acaba_con_su_codigo_dentro_del_trabajo_aislado(
         assert (estado["estado"], estado["codigo"]) == ("error", codigo)
     salida, errores = capfd.readouterr()
     servidor = " | ".join(
-        r.getMessage() for r in caplog.records if not r.name.startswith(("httpx", "httpcore"))
+        r.getMessage() for r in caplog.records if not r.name.startswith(("httpx2", "httpcore2"))
     )
     for texto in (salida, errores, servidor):
         assert MARCA not in texto

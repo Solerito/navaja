@@ -1116,4 +1116,15 @@ describe("compose: aislamiento de los trabajos", () => {
     }
     expect(efectivo(local, "api", "environment") ?? "").not.toContain(variable);
   });
+
+  it("la CI no arranca la API sin Landlock", () => {
+    expect(CI).not.toContain(variable);
+  });
+
+  it("el servicio api no lee variables de un archivo (env_file)", () => {
+    // Con `env_file`, la variable podría colarse desde un `.env` que estas pruebas no ven.
+    for (const [nombre, archivo] of Object.entries(ARCHIVOS)) {
+      expect(efectivo(archivo, "api", "env_file"), nombre).toBeUndefined();
+    }
+  });
 });

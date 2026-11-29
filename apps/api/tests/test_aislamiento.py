@@ -1,7 +1,8 @@
 """Aislamiento del proceso de cada trabajo: Landlock, seccomp y descendientes que no escapan.
 
 Las pruebas de verdad solo corren en Linux (en Windows se saltan, como las de los límites). En
-la CI (variable `CI`), el kernel debe tener Landlock: si no, falla la primera prueba.
+la CI (variable `CI`), el kernel debe tener Landlock con ABI 6: si no, falla
+`test_en_la_ci_el_kernel_tiene_landlock_con_abi_6` (en `test_arranque_landlock.py`).
 
 El código de los trabajos va como texto con `exec` y un diccionario propio de globales: los
 módulos de prueba no se pueden importar en el proceso hijo (`--import-mode=importlib`).
@@ -19,6 +20,7 @@ import threading
 import time
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -115,13 +117,6 @@ def _esperar_archivo(ruta: Path, segundos: float = 20) -> None:
     while not ruta.exists():
         assert time.monotonic() < limite, "El archivo no aparece"
         time.sleep(0.05)
-
-
-@solo_linux
-def test_en_la_ci_el_kernel_tiene_landlock() -> None:
-    # Sin esto, las demás pruebas de Landlock se saltarían sin avisar.
-    if os.environ.get("CI"):
-        assert ABI >= 1, "En la CI el kernel debe tener Landlock"
 
 
 @solo_linux
@@ -436,6 +431,8 @@ def test_con_otro_hilo_vivo_no_aisla(monkeypatch: pytest.MonkeyPatch) -> None:
     # Landlock y seccomp solo encierran al hilo que los llama: con otro hilo vivo, falla antes
     # de tocar nada (ni siquiera `prctl`, que fuera de Linux no existe).
     monkeypatch.setattr(aislamiento.sys, "platform", "linux")
+    monkeypatch.setattr(aislamiento, "version_landlock", lambda: 8)
+    monkeypatch.setattr(aislamiento, "hay_filtro_seccomp", lambda: True)
     parar = threading.Event()
     otro = threading.Thread(target=parar.wait)
     otro.start()
@@ -445,6 +442,61 @@ def test_con_otro_hilo_vivo_no_aisla(monkeypatch: pytest.MonkeyPatch) -> None:
     finally:
         parar.set()
         otro.join()
+
+
+def _sin_tocar_el_proceso(monkeypatch: pytest.MonkeyPatch, abi: int, *, seccomp: bool) -> list:
+    """`aislar_proceso` ve Linux, la ABI `abi` y (o no) filtro de seccomp; lo que aplicaría se
+    apunta en la lista que devuelve en vez de hacerse."""
+    aplicado: list = []
+    monkeypatch.setattr(aislamiento, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(aislamiento, "version_landlock", lambda: abi)
+    monkeypatch.setattr(aislamiento, "hay_filtro_seccomp", lambda: seccomp)
+    monkeypatch.setattr(aislamiento, "os", SimpleNamespace(listdir=lambda _: ["1"]))
+    monkeypatch.setattr(aislamiento, "_prctl", lambda *a: aplicado.append(("prctl", *a)))
+    monkeypatch.setattr(aislamiento, "aplicar_landlock", lambda *a: aplicado.append("landlock"))
+    monkeypatch.setattr(aislamiento, "aplicar_seccomp", lambda: aplicado.append("seccomp"))
+    return aplicado
+
+
+@pytest.mark.parametrize("abi", [0, 1, 4, 5])
+def test_exigiendo_landlock_con_abi_menor_que_6_el_trabajo_falla_sin_aplicar_nada(
+    abi: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Segunda barrera: el servidor ya no arranca así, pero el trabajo tampoco se fía.
+    aplicado = _sin_tocar_el_proceso(monkeypatch, abi, seccomp=True)
+    with pytest.raises(OSError, match="Landlock"):
+        aislamiento.aislar_proceso("carpeta", exigir_landlock=True)
+    assert aplicado == []
+
+
+def test_exigiendo_landlock_sin_filtro_de_seccomp_el_trabajo_falla_sin_aplicar_nada(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    aplicado = _sin_tocar_el_proceso(monkeypatch, 8, seccomp=False)
+    with pytest.raises(OSError, match="seccomp"):
+        aislamiento.aislar_proceso("carpeta", exigir_landlock=True)
+    assert aplicado == []
+
+
+@pytest.mark.parametrize("abi", [6, 8])
+def test_exigiendo_landlock_con_abi_6_o_mayor_lo_aplica_todo(
+    abi: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    aplicado = _sin_tocar_el_proceso(monkeypatch, abi, seccomp=True)
+    aislamiento.aislar_proceso("carpeta", exigir_landlock=True)
+    assert "landlock" in aplicado
+    assert aplicado[-1] == "seccomp"
+
+
+@pytest.mark.parametrize(("abi", "con_landlock"), [(0, False), (5, True)])
+def test_sin_exigir_landlock_aplica_lo_que_haya(
+    abi: int, con_landlock: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Solo con NAVAJA_PERMITIR_SIN_LANDLOCK=1: el servidor ya avisó de lo que falta.
+    aplicado = _sin_tocar_el_proceso(monkeypatch, abi, seccomp=False)
+    aislamiento.aislar_proceso("carpeta", exigir_landlock=False)
+    assert ("landlock" in aplicado) is con_landlock
+    assert aplicado[-1] == "seccomp"
 
 
 @solo_linux
@@ -564,7 +616,13 @@ def test_sin_numeros_conocidos_no_hay_filtro() -> None:
     assert llamadas_prohibidas("riscv64") is None
 
 
-# --- Arranque de la API sin Landlock ------------------------------------------------------------
+# --- Arranque de la API sin Landlock o con una ABI anterior a la 6 ------------------------------
+
+
+_MENSAJE_ABI_ANTIGUA = (
+    "El Landlock del kernel es anterior a la ABI 6 y los trabajos podrían mandar señales al "
+    "servidor. Para arrancar igualmente: NAVAJA_PERMITIR_SIN_LANDLOCK=1."
+)
 
 
 def _gestor(tmp_path: Path, permitir: bool) -> GestorTrabajos:
@@ -590,36 +648,62 @@ def test_sin_landlock_y_con_permiso_arranca_y_lo_avisa(
     assert "Sin Landlock" in caplog.text
 
 
-def test_con_landlock_sin_red_arranca_y_lo_avisa(
+@pytest.mark.parametrize("abi", [1, 3, 4, 5])
+def test_con_landlock_anterior_a_la_abi_6_la_api_no_arranca(
+    abi: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Con ABI < 6 un trabajo podría mandar señales al servidor (mismo usuario).
+    monkeypatch.setattr(modulo_gestor.sys, "platform", "linux")
+    monkeypatch.setattr(modulo_gestor, "version_landlock", lambda: abi)
+    with (
+        caplog.at_level(logging.INFO, logger="navaja.trabajos"),
+        pytest.raises(AislamientoNoDisponible, match="NAVAJA_PERMITIR_SIN_LANDLOCK") as error,
+    ):
+        _gestor(tmp_path, permitir=False).comprobar_aislamiento()
+    # Mensaje fijo, igual para cualquier ABI: la del kernel solo va en la línea de siempre.
+    assert str(error.value) == _MENSAJE_ABI_ANTIGUA
+    assert str(tmp_path) not in str(error.value)
+    assert f"Landlock: ABI {abi}." in caplog.messages
+    assert str(tmp_path) not in caplog.text
+
+
+def test_con_landlock_sin_red_y_con_permiso_arranca_y_lo_avisa(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(modulo_gestor.sys, "platform", "linux")
     monkeypatch.setattr(modulo_gestor, "version_landlock", lambda: 3)
     with caplog.at_level(logging.WARNING, logger="navaja.trabajos"):
-        _gestor(tmp_path, permitir=False).comprobar_aislamiento()
+        _gestor(tmp_path, permitir=True).comprobar_aislamiento()
     assert "sin red" in caplog.text
+    assert "sin señales" in caplog.text
 
 
 @pytest.mark.parametrize("abi", [4, 5])
-def test_con_landlock_sin_senales_arranca_y_lo_avisa(
+def test_con_landlock_sin_senales_y_con_permiso_arranca_y_lo_avisa(
     abi: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(modulo_gestor.sys, "platform", "linux")
     monkeypatch.setattr(modulo_gestor, "version_landlock", lambda: abi)
     with caplog.at_level(logging.WARNING, logger="navaja.trabajos"):
-        _gestor(tmp_path, permitir=False).comprobar_aislamiento()
+        _gestor(tmp_path, permitir=True).comprobar_aislamiento()
     assert "sin señales" in caplog.text
     assert "sin red" not in caplog.text
 
 
-def test_con_landlock_completo_no_avisa(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize("abi", [6, 8])
+@pytest.mark.parametrize("permitir", [False, True])
+def test_con_landlock_abi_6_o_mayor_arranca_sin_avisar(
+    abi: int,
+    permitir: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     monkeypatch.setattr(modulo_gestor.sys, "platform", "linux")
-    monkeypatch.setattr(modulo_gestor, "version_landlock", lambda: 6)
+    monkeypatch.setattr(modulo_gestor, "version_landlock", lambda: abi)
     monkeypatch.setattr(modulo_gestor, "hay_filtro_seccomp", lambda: True)
     with caplog.at_level(logging.WARNING, logger="navaja.trabajos"):
-        _gestor(tmp_path, permitir=False).comprobar_aislamiento()
+        _gestor(tmp_path, permitir=permitir).comprobar_aislamiento()
     assert caplog.text == ""
 
 
@@ -635,14 +719,30 @@ def test_al_arrancar_registra_la_version_de_landlock(
     assert str(tmp_path) not in caplog.text
 
 
-def test_sin_filtro_de_seccomp_arranca_y_lo_avisa(
+def test_sin_filtro_de_seccomp_la_api_no_arranca(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(modulo_gestor.sys, "platform", "linux")
+    monkeypatch.setattr(modulo_gestor, "version_landlock", lambda: 6)
+    monkeypatch.setattr(aislamiento, "maquina", lambda: "riscv64")
+    with pytest.raises(AislamientoNoDisponible, match="NAVAJA_PERMITIR_SIN_LANDLOCK") as error:
+        _gestor(tmp_path, permitir=False).comprobar_aislamiento()
+    assert str(error.value) == (
+        "No hay filtro de seccomp para esta arquitectura y los trabajos podrían abrir sockets. "
+        "Para arrancar igualmente: NAVAJA_PERMITIR_SIN_LANDLOCK=1."
+    )
+    assert "riscv64" not in str(error.value)
+    assert str(tmp_path) not in str(error.value)
+
+
+def test_sin_filtro_de_seccomp_y_con_permiso_arranca_y_lo_avisa(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(modulo_gestor.sys, "platform", "linux")
     monkeypatch.setattr(modulo_gestor, "version_landlock", lambda: 6)
     monkeypatch.setattr(aislamiento, "maquina", lambda: "riscv64")
     with caplog.at_level(logging.WARNING, logger="navaja.trabajos"):
-        _gestor(tmp_path, permitir=False).comprobar_aislamiento()
+        _gestor(tmp_path, permitir=True).comprobar_aislamiento()
     assert "Sin filtro de seccomp" in caplog.text
 
 

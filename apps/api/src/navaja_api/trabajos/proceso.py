@@ -42,7 +42,9 @@ class LimitesProceso:
     cpu_s: int
     archivo_bytes: int = ARCHIVO_MAXIMO_BYTES
     exigir_landlock: bool = True
-    """Sin Landlock en el kernel, el trabajo falla. Solo es `False` con
+    """Sin Landlock en el kernel, con una ABI menor que 6 o sin filtro de seccomp para la
+    arquitectura, el trabajo falla antes de aplicar nada (`aislar_proceso`): el servidor ya lo
+    comprueba al arrancar y esto es una segunda barrera. Solo es `False` con
     `NAVAJA_PERMITIR_SIN_LANDLOCK=1` (ver `docs/arquitectura.md`)."""
     tiempo_maximo_s: float | None = None
     """El del trabajo: las herramientas lo leen con `tiempo_restante` para poner a sus

@@ -1,7 +1,7 @@
 """Intentos de romper el sistema de trabajos: cuerpos que mienten, subidas cortadas, opciones
 raras, ids extraños, descargas dobles, caducidad en pleno proceso y procesos que se quedan vivos.
 
-Algunas peticiones se hacen a nivel ASGI (sin httpx) para poder mandar un `Content-Length` que
+Algunas peticiones se hacen a nivel ASGI (sin httpx2) para poder mandar un `Content-Length` que
 no coincide con el cuerpo, cortar la subida a medias o mantener dos subidas a la vez.
 """
 
@@ -123,7 +123,7 @@ def _registros(caplog: pytest.LogCaptureFixture) -> str:
     return "\n".join(
         f"{r.name} {r.getMessage()}"
         for r in caplog.records
-        if not r.name.startswith(("httpx", "httpcore"))
+        if not r.name.startswith(("httpx2", "httpcore2"))
     )
 
 

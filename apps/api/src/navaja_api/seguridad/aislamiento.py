@@ -61,7 +61,8 @@ _SCOPE_ABSTRACT_UNIX_SOCKET = 1 << 0  # ABI 6
 _SCOPE_SIGNAL = 1 << 1
 
 # Con ABI 4 se puede cerrar la red TCP; con ABI 6 (kernel 6.12), las señales y los sockets
-# abstractos fuera del trabajo.
+# abstractos fuera del trabajo. Con una ABI menor que 6 la API no arranca, salvo con
+# `NAVAJA_PERMITIR_SIN_LANDLOCK=1` (`GestorTrabajos.comprobar_aislamiento`).
 ABI_RED = 4
 ABI_ALCANCE = 6
 
@@ -96,7 +97,9 @@ _DISPOSITIVOS_DE_ESCRITURA = ("/dev/null",)
 
 
 class AislamientoNoDisponible(RuntimeError):
-    """El kernel no tiene Landlock y no se ha permitido arrancar sin él: la API no arranca."""
+    """Los trabajos no se aislarían bien (el kernel no tiene Landlock o su ABI es menor que
+    `ABI_ALCANCE`, y no se ha permitido arrancar así, o la carpeta de trabajos está al alcance
+    de los trabajos): la API no arranca."""
 
 
 def _libc() -> ctypes.CDLL:
@@ -340,7 +343,8 @@ def hay_filtro_seccomp() -> bool:
 def aplicar_seccomp() -> bool:
     """Filtro de seccomp que hace fallar (con EPERM) las llamadas de `_LLAMADAS_PROHIBIDAS` en
     este proceso y en todo lo que lance. Devuelve si se ha puesto: en una arquitectura sin
-    números conocidos, no (el servidor lo avisa al arrancar).
+    números conocidos, no (entonces el servidor no arranca, salvo con
+    `NAVAJA_PERMITIR_SIN_LANDLOCK=1`, y lo avisa).
 
     Pone `PR_SET_NO_NEW_PRIVS`, que necesita. Lanza `OSError` si el kernel lo rechaza.
     """
@@ -367,8 +371,11 @@ def aislar_proceso(carpeta: str, *, exigir_landlock: bool) -> None:
     """Todo el aislamiento, en el proceso del trabajo. Lanza `OSError` si algo falla, y el
     trabajo falla: mejor que correr sin aislar.
 
-    Sin Landlock en el kernel, falla si `exigir_landlock`; si no, sigue sin él (el servidor ya
-    lo avisó al arrancar).
+    Con `exigir_landlock`, falla antes de aplicar nada si el kernel no tiene Landlock, si su ABI
+    es menor que `ABI_ALCANCE` o si no hay filtro de seccomp para esta arquitectura: es la
+    misma exigencia que el servidor comprueba al arrancar, repetida en cada trabajo. Sin
+    `exigir_landlock` (solo con `NAVAJA_PERMITIR_SIN_LANDLOCK=1`), aplica lo que haya (el
+    servidor ya avisó de lo que falta al arrancar).
 
     Landlock y seccomp solo se aplican al hilo que los llama (y a lo que lance después): con
     otro hilo vivo, ese seguiría sin encierro. Por eso, si hay más de uno, falla. Se miran los
@@ -377,15 +384,20 @@ def aislar_proceso(carpeta: str, *, exigir_landlock: bool) -> None:
     """
     if sys.platform != "linux":
         return
+    abi = version_landlock()
+    if exigir_landlock:
+        if abi < 1:
+            raise OSError("Landlock no está disponible.")
+        if abi < ABI_ALCANCE:
+            raise OSError("Landlock es anterior a la ABI 6.")
+        if not hay_filtro_seccomp():
+            raise OSError("No hay filtro de seccomp para esta arquitectura.")
     if threading.active_count() != 1 or len(os.listdir("/proc/self/task")) != 1:
         raise RuntimeError("El aislamiento necesita que el proceso tenga un solo hilo.")
     _prctl(_PR_SET_CHILD_SUBREAPER, 1)
     _prctl(_PR_SET_NO_NEW_PRIVS, 1)
-    abi = version_landlock()
     if abi >= 1:
         aplicar_landlock(abi, carpeta)
-    elif exigir_landlock:
-        raise OSError("Landlock no está disponible.")
     aplicar_seccomp()
 
 

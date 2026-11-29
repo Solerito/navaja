@@ -49,8 +49,9 @@ class Config:
     """Tiempo desde la subida tras el que se borra el trabajo, esté como esté."""
     intervalo_limpieza_s: float = INTERVALO_LIMPIEZA_S_POR_DEFECTO
     permitir_sin_landlock: bool = False
-    """En Linux, sin Landlock en el kernel la API no arranca, salvo que esto sea `True`: los
-    trabajos correrían sin aislarse de los demás. Solo con `NAVAJA_PERMITIR_SIN_LANDLOCK=1`."""
+    """En Linux, sin Landlock en el kernel o con una ABI menor que 6 la API no arranca, salvo
+    que esto sea `True`: los trabajos correrían sin aislarse de los demás o podrían mandar
+    señales al servidor. Solo con `NAVAJA_PERMITIR_SIN_LANDLOCK=1`."""
 
     def __post_init__(self) -> None:
         if not self.carpeta_trabajos.is_absolute():

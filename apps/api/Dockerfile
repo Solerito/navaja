@@ -21,7 +21,7 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 # Primero solo las dependencias, para que la capa se reutilice mientras no
-# cambie el lock. Sin el grupo dev (pytest, ruff, httpx).
+# cambie el lock. Sin el grupo dev (pytest, ruff, httpx2).
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=uv.lock,target=uv.lock \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
