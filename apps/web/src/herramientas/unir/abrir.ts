@@ -1,10 +1,10 @@
 import {
-  PDFArray,
   type PDFContext,
   PDFDict,
   PDFDocument,
   PDFHexString,
   PDFName,
+  PDFNull,
   PDFNumber,
   type PDFObject,
   PDFObjectParser,
@@ -17,69 +17,26 @@ import { FalloUnion } from "./fallo";
 /**
  * Abre un PDF para unirlo, o falla con un código que dice por qué:
  * - `pdf-danado` si no se puede leer su estructura (cortado, basura detrás
- *   de `%PDF-`, tabla de objetos imposible…) o si su `/Encrypt` está
- *   incompleto o usa una versión o revisión que no existe: el consejo de la
- *   contraseña no serviría, y el de guardarlo de nuevo, quizá sí.
- * - Si está cifrado con el manejador estándar, se abre con la contraseña
- *   vacía: así se abren los que solo tienen contraseña de propietario
- *   (restricciones de imprimir o copiar), que cualquier lector abre sin pedir
- *   nada. El resultado sale sin cifrar (ver la decisión 0004).
- * - `pdf-protegido` si está cifrado y la contraseña vacía no lo abre (pide
- *   contraseña para abrirse), si usa otro manejador (por ejemplo, con
- *   certificado) o si cifra los streams y las cadenas de forma distinta, que
- *   la biblioteca descifraría mal sin avisar. En todos, hay que quitárselo.
+ *   de `%PDF-`, tabla de objetos imposible…), si su `/Encrypt` apunta a algo
+ *   que no es un diccionario (un número, una lista, un stream) o si está
+ *   incompleto o usa una versión, revisión, longitud o método que no existe:
+ *   el consejo de la contraseña no serviría, y el de guardarlo de nuevo, quizá
+ *   sí.
+ * - `pdf-protegido` si está cifrado de cualquier otra forma: con contraseña
+ *   para abrirlo, solo con contraseña de propietario (restricciones de
+ *   imprimir, copiar o editar, que cualquier lector abre sin pedir nada) o con
+ *   otro manejador (por ejemplo, con certificado). No se intenta descifrar:
+ *   quitar las restricciones tiene que ser un paso que elija el usuario, no un
+ *   efecto de unir, y así unir hace lo mismo que el servidor (ver las
+ *   decisiones 0004 y 0007).
  * - `sin-memoria` si el navegador no tiene memoria para leerlo.
  *
  * Protegido y dañado se distinguen por la estructura, no por el mensaje del
- * error de la biblioteca: si la primera lectura (sin descifrar) falla o el
- * `/Encrypt` no está completo, está dañado; si todo eso está bien y descifrar
- * falla, está protegido.
+ * error de la biblioteca: si la lectura sin descifrar falla o el `/Encrypt`
+ * no está bien hecho, está dañado; si todo eso está bien y está cifrado, está
+ * protegido.
  */
 export async function abrirPdf(bytes: ArrayBuffer): Promise<PDFDocument> {
-  const lectura = await leerSinDescifrar(bytes);
-  // Si está cifrado, la primera lectura ya no se guarda: no se tienen las dos
-  // a la vez en memoria.
-  if (lectura instanceof PDFDocument) {
-    return lectura;
-  }
-  if (lectura.tipo !== "estandar") {
-    throw new FalloUnion(lectura.tipo);
-  }
-  let descifrado: PDFDocument;
-  try {
-    descifrado = await PDFDocument.load(
-      lectura.conId ? bytes : conIdVacio(bytes),
-      { password: "", updateMetadata: false },
-    );
-  } catch (error) {
-    // Sin `/ID` (la especificación lo exige), si ni así se abre, está mal
-    // hecho: guardarlo de nuevo le pone uno.
-    throw falloAlAbrir(error, lectura.conId ? "pdf-protegido" : "pdf-danado");
-  }
-  // Al descifrarlo, la biblioteca le quita `/Encrypt`. Si siguiera ahí, sus
-  // páginas saldrían ilegibles: mejor fallar.
-  if (descifrado.isEncrypted) {
-    throw new FalloUnion("pdf-protegido");
-  }
-  return descifrado;
-}
-
-/** Qué hacer con un PDF cifrado, según su `/Encrypt`. */
-type Cifrado =
-  | {
-      readonly tipo: "estandar";
-      /** Si el trailer trae un `/ID` que la biblioteca sepa usar. */
-      readonly conId: boolean;
-    }
-  | { readonly tipo: "pdf-protegido" | "pdf-danado" };
-
-/**
- * Lee sin descifrar. Si no está cifrado, ya es el documento: los PDF normales
- * se leen una sola vez. Si lo está, solo devuelve cómo, y la lectura se suelta.
- */
-async function leerSinDescifrar(
-  bytes: ArrayBuffer,
-): Promise<PDFDocument | Cifrado> {
   let documento: PDFDocument;
   try {
     documento = await PDFDocument.load(bytes, {
@@ -87,17 +44,15 @@ async function leerSinDescifrar(
       updateMetadata: false,
     });
   } catch (error) {
-    throw falloAlAbrir(error, "pdf-danado");
+    throw falloAlLeer(error);
   }
   const { context } = documento;
-  const encrypt = diccionarioDeCifrado(context, new Uint8Array(bytes));
-  if (encrypt === undefined) {
+  const cifrado = clasificarArchivo(context, new Uint8Array(bytes));
+  if (cifrado === undefined) {
     delete context.trailerInfo.Encrypt;
     return documento;
   }
-  return encrypt === "distinto"
-    ? { tipo: "pdf-danado" }
-    : clasificarCifrado(encrypt, context);
+  throw new FalloUnion(cifrado);
 }
 
 const ENCRYPT = PDFName.of("Encrypt");
@@ -106,38 +61,75 @@ const TYPE = PDFName.of("Type");
 const XREF = PDFName.of("XRef");
 
 /**
- * El `/Encrypt` que vale, como lo ve pdf.js: el del trailer al que apunta el
- * último `startxref`, que es la revisión más reciente.
+ * Si el PDF está cifrado y cómo, o `undefined` si no lo está.
  *
- * pdf-lib lee los trailers en orden y se queda con el último `/Encrypt` que
- * encuentra, aunque una revisión posterior lo haya quitado: entonces
- * «descifraría» objetos que ya están en claro y saldría basura. Por eso, si
- * ese trailer está completo (tiene `/Root`) y no trae `/Encrypt`, el PDF no
- * está cifrado. Si no se encuentra (desplazamientos mal, como en muchos PDF
- * reparados) o no está completo (el trailer final de un PDF linealizado solo
- * trae `/Size`), vale lo que ha leído pdf-lib.
+ * Está cifrado si cualquiera de estas vistas ve un `/Encrypt`:
+ * - el trailer que ha leído pdf-lib (junta todos los trailers y se queda con
+ *   el último `/Encrypt` que encuentra);
+ * - el trailer al que apunta el último `startxref`, si se encuentra y tiene
+ *   `/Root` (`trailerVigente`), que es el que miran pdf.js y qpdf;
+ * - si ninguno de los dos trae `/Encrypt`, algún objeto con forma de
+ *   diccionario de cifrado (`formaDeCifrado`): pdf-lib puede no ver el
+ *   trailer (un xref stream que no sabe leer, un PDF sin tabla ni trailer que
+ *   recupera buscando objetos) y aun así un lector puede ver el cifrado.
  *
- * Devuelve `undefined` si no está cifrado: tampoco cuenta un `/Encrypt` que
- * no es un diccionario (`/Encrypt 5`, `/Encrypt []`), que no cifra nada.
- * Devuelve `"distinto"` si los dos trailers apuntan a diccionarios distintos.
+ * Una vista nunca sirve para dar por no cifrado lo que otra ve cifrado: un PDF
+ * al que una revisión posterior le quita el cifrado se rechaza, aunque pdf.js
+ * y qpdf lo lean en claro. Es raro y rechazar de más es seguro; lo contrario
+ * daría páginas ilegibles.
+ *
+ * Un `/Encrypt` que no existe (`/Encrypt 99 0 R` sin objeto 99) o `null` no
+ * cuenta. Uno que existe y no es un diccionario es `pdf-danado`, como en el
+ * servidor. Si hay varios, basta con que uno esté mal hecho para que sea
+ * `pdf-danado`; si no, `pdf-protegido`.
  */
-function diccionarioDeCifrado(
+function clasificarArchivo(
   context: PDFContext,
   datos: Uint8Array,
-): PDFDict | "distinto" | undefined {
-  const leido = context.lookup(context.trailerInfo.Encrypt);
-  if (!(leido instanceof PDFDict)) {
+): "pdf-protegido" | "pdf-danado" | undefined {
+  const vistos = new Set<PDFObject>();
+  const anadir = (valor: PDFObject | undefined) => {
+    const objeto = context.lookup(valor);
+    if (objeto !== undefined && objeto !== PDFNull) {
+      vistos.add(objeto);
+    }
+  };
+  anadir(context.trailerInfo.Encrypt);
+  anadir(trailerVigente(context, datos)?.get(ENCRYPT));
+  if (vistos.size === 0) {
+    anadir(formaDeCifrado(context));
+  }
+  if (vistos.size === 0) {
     return undefined;
   }
-  const vigente = trailerVigente(context, datos);
-  if (vigente === undefined) {
-    return leido;
+  for (const encrypt of vistos) {
+    if (
+      !(encrypt instanceof PDFDict) ||
+      clasificarCifrado(encrypt) === "pdf-danado"
+    ) {
+      return "pdf-danado";
+    }
   }
-  const propio = context.lookup(vigente.get(ENCRYPT));
-  if (!(propio instanceof PDFDict)) {
-    return undefined;
+  return "pdf-protegido";
+}
+
+/**
+ * El primer objeto suelto con forma de diccionario de cifrado (`/Filter` con
+ * un nombre, `/O` y `/U`), si hay alguno. Los streams no cuentan: su `/Filter`
+ * es el de compresión.
+ */
+function formaDeCifrado(context: PDFContext): PDFDict | undefined {
+  for (const [, objeto] of context.enumerateIndirectObjects()) {
+    if (
+      objeto instanceof PDFDict &&
+      objeto.has(O) &&
+      objeto.has(U) &&
+      objeto.lookup(FILTER) instanceof PDFName
+    ) {
+      return objeto;
+    }
   }
-  return propio === leido ? leido : "distinto";
+  return undefined;
 }
 
 const STARTXREF = palabra("startxref");
@@ -149,7 +141,9 @@ const LARGO_CABECERA = 48;
 
 /**
  * El trailer (o el diccionario del stream `/XRef`) al que apunta el último
- * `startxref`, si se encuentra y tiene `/Root`. Si algo no cuadra, `undefined`.
+ * `startxref`, si se encuentra y tiene `/Root`. Si algo no cuadra (por
+ * ejemplo, desplazamientos mal, como en muchos PDF reparados, o el trailer
+ * final de un linealizado, que solo trae `/Size`), `undefined`.
  */
 function trailerVigente(
   context: PDFContext,
@@ -230,23 +224,23 @@ const STRF = PDFName.of("StrF");
 const METODOS = new Set(["None", "V2", "AESV2", "AESV3"]);
 
 /**
- * Comprueba que el `/Encrypt` tiene lo que la biblioteca necesita para
- * descifrarlo bien, con los mismos accesos que ella (`get`, sin seguir
- * referencias, salvo en los filtros). Si algo falta o no existe en la
- * especificación, el archivo está dañado: si se intentara igual, el fallo se
- * confundiría con «pide contraseña».
+ * Si el `/Encrypt` está bien hecho (`pdf-protegido`) o no (`pdf-danado`).
+ * Cada entrada se lee siguiendo las referencias (un `/O 8 0 R` vale), como
+ * qpdf. Si algo falta o no existe en la especificación, el archivo está
+ * dañado: un lector tampoco suele abrirlo, y el consejo de quitarle la
+ * contraseña no serviría.
  */
-function clasificarCifrado(encrypt: PDFDict, context: PDFContext): Cifrado {
-  const filtro = encrypt.get(FILTER);
+function clasificarCifrado(encrypt: PDFDict): "pdf-protegido" | "pdf-danado" {
+  const filtro = encrypt.lookup(FILTER);
   if (!(filtro instanceof PDFName)) {
-    return { tipo: "pdf-danado" };
+    return "pdf-danado";
   }
   if (filtro !== STANDARD) {
     // Otro manejador: con certificado (`/Adobe.PubSec`) o de un programa.
-    return { tipo: "pdf-protegido" };
+    return "pdf-protegido";
   }
-  const version = entero(encrypt.get(V));
-  const revision = entero(encrypt.get(R));
+  const version = entero(encrypt.lookup(V));
+  const revision = entero(encrypt.lookup(R));
   const aes256 = version === 5;
   const conocida =
     version !== undefined &&
@@ -256,88 +250,62 @@ function clasificarCifrado(encrypt: PDFDict, context: PDFContext): Cifrado {
       ? revision === 5 || revision === 6
       : revision >= 2 && revision <= 4);
   const largo = aes256 ? 48 : 32;
-  const longitud = encrypt.get(LENGTH);
+  const longitud = encrypt.lookup(LENGTH);
   const bits = entero(longitud);
   const completo =
-    cadena(encrypt.get(O), largo) &&
-    cadena(encrypt.get(U), largo) &&
-    entero(encrypt.get(P)) !== undefined &&
+    cadena(encrypt.lookup(O), largo) &&
+    cadena(encrypt.lookup(U), largo) &&
+    entero(encrypt.lookup(P)) !== undefined &&
     (!aes256 ||
-      (cadena(encrypt.get(OE), 32) &&
-        cadena(encrypt.get(UE), 32) &&
-        cadena(encrypt.get(PERMS), 16))) &&
+      (cadena(encrypt.lookup(OE), 32) &&
+        cadena(encrypt.lookup(UE), 32) &&
+        cadena(encrypt.lookup(PERMS), 16))) &&
     (longitud === undefined ||
       (bits !== undefined &&
         bits >= 40 &&
         bits % 8 === 0 &&
         bits <= (aes256 ? 256 : 128)));
   if (!conocida || !completo) {
-    return { tipo: "pdf-danado" };
+    return "pdf-danado";
   }
-  if (version >= 4) {
-    const streams = metodo(encrypt, encrypt.lookup(STMF) ?? IDENTITY);
-    const cadenas = metodo(encrypt, encrypt.lookup(STRF) ?? IDENTITY);
-    if (streams === undefined || cadenas === undefined) {
-      return { tipo: "pdf-danado" };
-    }
-    // pdf-lib descifra los streams con el filtro de las cadenas: con dos
-    // filtros distintos, las páginas saldrían en blanco sin avisar.
-    if (streams !== cadenas) {
-      return { tipo: "pdf-protegido" };
-    }
+  if (
+    version >= 4 &&
+    (!filtroValido(encrypt, encrypt.lookup(STMF) ?? IDENTITY) ||
+      !filtroValido(encrypt, encrypt.lookup(STRF) ?? IDENTITY))
+  ) {
+    return "pdf-danado";
   }
-  return { tipo: "estandar", conId: tieneId(context) };
+  return "pdf-protegido";
 }
 
 /**
- * Cómo cifra un filtro de `/CF`, o `undefined` si no se puede saber. Como la
- * biblioteca y pdf.js, un filtro que no está en `/CF` o sin `/CFM` no cifra.
+ * Si un filtro de `/StmF` o `/StrF` existe en la especificación. Como la
+ * biblioteca y pdf.js, un filtro que no está en `/CF` o sin `/CFM` no cifra, y
+ * vale.
  */
-function metodo(encrypt: PDFDict, nombre: PDFObject): string | undefined {
+function filtroValido(encrypt: PDFDict, nombre: PDFObject): boolean {
   if (!(nombre instanceof PDFName)) {
-    return undefined;
+    return false;
   }
   if (nombre === IDENTITY) {
-    return "None";
+    return true;
   }
   const filtros = encrypt.lookup(CF);
   if (!(filtros instanceof PDFDict)) {
-    return undefined;
+    return false;
   }
   const definicion = filtros.lookup(nombre);
   if (definicion === undefined) {
-    return "None";
+    return true;
   }
   if (!(definicion instanceof PDFDict)) {
-    return undefined;
+    return false;
   }
   const forma = definicion.lookup(CFM);
   if (forma === undefined) {
-    return "None";
+    return true;
   }
-  const valor = forma instanceof PDFName ? forma.decodeText() : undefined;
-  return valor !== undefined && METODOS.has(valor) ? valor : undefined;
-}
-
-/** La biblioteca usa el primer elemento de `/ID`, y falla si no es una cadena. */
-function tieneId(context: PDFContext): boolean {
-  const id = context.lookup(context.trailerInfo.ID);
-  return id instanceof PDFArray && cadena(id.get(0), 0);
-}
-
-/**
- * Los bytes con un trailer más al final que solo trae `/ID [<> <>]`: pdf-lib
- * se queda con el último `/ID` que lee y calcula la clave con uno vacío, como
- * pdf.js. Si no es la clave buena, la comprobación de la contraseña vacía
- * falla y no se abre: nunca sale basura. Copia los bytes, pero solo en estos
- * archivos, que son raros.
- */
-function conIdVacio(bytes: ArrayBuffer): Uint8Array {
-  const extra = palabra("\ntrailer\n<< /ID [<> <>] >>\n");
-  const salida = new Uint8Array(bytes.byteLength + extra.length);
-  salida.set(new Uint8Array(bytes));
-  salida.set(extra, bytes.byteLength);
-  return salida;
+  return forma instanceof PDFName && METODOS.has(forma.decodeText());
 }
 
 function entero(objeto: PDFObject | undefined): number | undefined {
@@ -420,11 +388,12 @@ function ultimaPosicion(datos: Uint8Array, buscada: Uint8Array): number {
   return -1;
 }
 
-function falloAlAbrir(
-  error: unknown,
-  codigo: "pdf-danado" | "pdf-protegido",
-): FalloUnion {
-  return new FalloUnion(esFaltaDeMemoria(error) ? "sin-memoria" : codigo, {
-    cause: error,
-  });
+/** Lo que falla al leer sin descifrar: dañado, salvo que falte memoria. */
+function falloAlLeer(error: unknown): FalloUnion {
+  return new FalloUnion(
+    esFaltaDeMemoria(error) ? "sin-memoria" : "pdf-danado",
+    {
+      cause: error,
+    },
+  );
 }

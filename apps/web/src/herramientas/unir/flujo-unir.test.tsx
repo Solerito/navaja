@@ -109,7 +109,7 @@ describe("unir en el flujo", () => {
     expect(await anchosDelResultado()).toEqual([100, 300]);
   });
 
-  it("antes de unir dice que las firmas digitales dejan de valer", () => {
+  it("antes de unir dice qué PDF no admite y que las firmas dejan de valer", () => {
     render(<Flujo herramienta={unir} />);
     expect(screen.getByText(textos.opciones.unir.antesDeUnir)).toBeTruthy();
   });
@@ -224,7 +224,7 @@ describe("errores claros al unir", () => {
     sinUrlsSinLiberar();
   });
 
-  it("un PDF con solo contraseña de propietario se une", async () => {
+  it("un PDF con solo contraseña de propietario (restricciones) no se une: dice cuál es", async () => {
     const usuario = await elegir([
       await pdf("a.pdf", 100),
       await pdfCifrado("restringido.pdf", {
@@ -232,8 +232,15 @@ describe("errores claros al unir", () => {
       }),
     ]);
     await usuario.click(boton(textos.flujo.procesar));
-    await screen.findByRole("heading", { name: textos.flujo.tituloResultado });
-    expect(await anchosDelResultado()).toEqual([100, 150]);
+
+    const caja = await cajaDeError();
+    expect(
+      within(caja).getByText(
+        textos.erroresDeArchivo["pdf-protegido"]("restringido.pdf"),
+      ),
+    ).toBeTruthy();
+    expect(blobs.some(({ type }) => type === "application/pdf")).toBe(false);
+    sinUrlsSinLiberar();
   });
 
   it("si el worker muere al unir, sugiere unir menos archivos o usar un ordenador", async () => {

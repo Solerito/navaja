@@ -681,8 +681,11 @@ function contieneEnClaro(datos: Uint8Array, texto: string): boolean {
 const ALGORITMOS = ["RC4-40", "RC4-128", "AES-128", "AES-256"] as const;
 
 describe("unir PDF cifrados", () => {
+  // Desde la decisión 0007 (ampliada a unir el 2026-11-29), unir rechaza
+  // cualquier cifrado, como el servidor: quitar las restricciones tiene que ser
+  // un paso que elija el usuario, no un efecto de unir.
   it.each(ALGORITMOS)(
-    "cifrado solo con contraseña de propietario (%s): se une con su texto y sale sin cifrar",
+    "cifrado solo con contraseña de propietario (%s): pdf-protegido, señalando ese archivo",
     async (algoritmo) => {
       const original = pdfClasico(
         objetosDocumento([{ marca: "CIFRADO-UNO" }, { marca: "CIFRADO-DOS" }]),
@@ -702,22 +705,37 @@ describe("unir PDF cifrados", () => {
         "CIFRADO-DOS",
       ]);
 
-      const resultado = await unirBytes(
-        pdfClasico(objetosDocumento([{ marca: "ANTES" }])),
-        cifrado,
-      );
-      // pdf.js lee el texto: no son páginas en blanco.
-      expect(await textos(resultado)).toEqual([
-        "ANTES",
-        "CIFRADO-UNO",
-        "CIFRADO-DOS",
-      ]);
-      // El resultado no está cifrado: se abre sin contraseña y sin /Encrypt.
-      const salida = await PDFDocument.load(await resultado.arrayBuffer());
-      expect(salida.isEncrypted).toBe(false);
-      expect(salida.context.trailerInfo.Encrypt).toBeUndefined();
+      expect(
+        await falloDe(
+          unirBytes(
+            pdfClasico(objetosDocumento([{ marca: "ANTES" }])),
+            cifrado,
+            await pdfConAnchos([1]),
+          ),
+        ),
+      ).toEqual({ codigo: "pdf-protegido", archivo: 1 });
     },
   );
+
+  it("no intenta descifrar: nunca abre un PDF con contraseña, ni vacía", async () => {
+    const cifrado = await cifrar(await pdfConAnchos([300]), {
+      ownerPassword: "propietario-de-prueba",
+      algorithm: "AES-256",
+    });
+    const cargar = vi.spyOn(PDFDocument, "load");
+    try {
+      expect(
+        await falloDe(unirBytes(await pdfConAnchos([100]), cifrado)),
+      ).toEqual({ codigo: "pdf-protegido", archivo: 1 });
+      expect(cargar).toHaveBeenCalled();
+      for (const [, opciones] of cargar.mock.calls) {
+        expect(opciones).not.toHaveProperty("password");
+        expect(opciones).toHaveProperty("ignoreEncryption", true);
+      }
+    } finally {
+      cargar.mockRestore();
+    }
+  });
 
   it.each(ALGORITMOS)(
     "cifrado con contraseña para abrirlo (%s): pdf-protegido, señalando ese archivo",
@@ -755,7 +773,9 @@ describe("unir PDF cifrados", () => {
     ).toEqual({ codigo: "pdf-protegido", archivo: 0 });
   });
 
-  it("cifrado solo de propietario pero con el árbol de páginas roto: pdf-danado, no protegido", async () => {
+  // Como el servidor, el cifrado se mira antes que las páginas: protegido, aunque
+  // además tenga el árbol roto.
+  it("cifrado solo de propietario y con el árbol de páginas roto: pdf-protegido", async () => {
     const huerfano = pdfClasico([
       "<< /Type /Catalog /Pages 2 0 R >>",
       "<< /Type /Pages /Kids [4 0 R 99 0 R] /Count 2 >>",
@@ -768,7 +788,7 @@ describe("unir PDF cifrados", () => {
     });
     expect(
       await falloDe(unirBytes(await pdfConAnchos([100]), cifrado)),
-    ).toEqual({ codigo: "pdf-danado", archivo: 1 });
+    ).toEqual({ codigo: "pdf-protegido", archivo: 1 });
   });
 });
 

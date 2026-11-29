@@ -36,8 +36,9 @@ export interface ResultadoUnion {
  *   anotaciones las acciones con JavaScript (ver `limpieza.ts`).
  * - Si un archivo no se puede leer entero, falla: nunca un resultado al que
  *   le falten páginas (ver `arbol.ts`).
- * - Los cifrados solo con contraseña de propietario se unen; los que piden
- *   contraseña para abrirse fallan con `pdf-protegido` (ver `abrir.ts`).
+ * - Ningún PDF cifrado se une, tampoco si solo tiene contraseña de
+ *   propietario: falla con `pdf-protegido`, como en el servidor (ver
+ *   `abrir.ts`).
  * - Un fallo al leer o copiar un archivo lleva su posición, para que la
  *   interfaz diga cuál es (ver `falloDeArchivo`).
  * - Si ningún archivo tiene páginas, falla con `sin-paginas`.

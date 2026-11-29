@@ -1,7 +1,8 @@
 /**
  * Intentos de romper los errores de unir (tarea 08) con PDF raros escritos a
  * mano en la propia prueba (nunca documentos reales): cifrados hechos a mano
- * con `/Encrypt` incompleto o raro, cifrado en revisiones incrementales,
+ * con `/Encrypt` incompleto o raro (dañado frente a protegido: todo cifrado
+ * bien hecho es protegido), cifrado en revisiones incrementales,
  * objetos que se quedan sin cifrar, basura detrás de un PDF válido y fallos
  * en una página concreta. pdf.js, un lector distinto del que une, hace de
  * árbitro: si él ve unas páginas, el resultado debe enseñar esas mismas.
@@ -365,6 +366,17 @@ async function unirYVer(...entradas: Uint8Array[]): Promise<Desenlace> {
 }
 
 /**
+ * Lo que debe pasar con un PDF cifrado bien hecho, aunque pdf.js lo abra sin
+ * pedir nada: no se une y se señala ese archivo (ver la decisión 0007).
+ */
+async function seRechazaComoProtegido(cifrado: Uint8Array): Promise<void> {
+  expect(await unirYVer(BUENO_A, cifrado, BUENO_C)).toEqual({
+    codigo: "pdf-protegido",
+    archivo: 1,
+  });
+}
+
+/**
  * Lo que debe pasar con un PDF que pdf.js abre: se une y cada página
  * enseña lo mismo que en el original.
  */
@@ -388,24 +400,19 @@ describe("cifrados hechos a mano", () => {
       { R: 4, id: ID, encryptMetadata: false },
     ],
   ] satisfies [string, Seguridad][])(
-    "%s, solo de propietario: se une con su texto",
+    "%s, solo de propietario: pdf-protegido de ese archivo",
     async (_caso, seguridad) => {
       const cifrado = pdfCifradoAMano(["CIF-1", "CIF-2"], { seguridad });
-      // El cifrado hecho a mano es de verdad: el texto no está en claro.
+      // El cifrado hecho a mano es de verdad: el texto no está en claro, y un
+      // lector lo abre sin pedir nada.
       expect(latin1(cifrado)).not.toContain("CIF-1");
       expect(await textosPdfjs(cifrado)).toEqual(["CIF-1", "CIF-2"]);
-      await seUneComoLoVePdfjs(cifrado);
+      await seRechazaComoProtegido(cifrado);
     },
   );
 
-  // pdf-lib descifra los streams con el filtro de las cadenas
-  // (`CipherTransform.decryptBytes` usa siempre `StringCipherConstructor`), no
-  // con el de `/StmF`. Si los dos filtros cifran distinto, el contenido de las
-  // páginas saldría «descifrado» con el filtro equivocado: páginas en blanco
-  // sin avisar. pdf.js lo lee bien. Hasta que se arregle en pdf-lib, `abrirPdf`
-  // lo rechaza como protegido: mejor un error claro que un resultado mal (el
-  // consejo de guardar una copia sin protección sí sirve, porque un lector lo
-  // abre sin pedir nada).
+  // Filtros válidos pero distintos para streams y cadenas: es un cifrado bien
+  // hecho, así que protegido, no dañado (pdf.js lo lee bien).
   it.each([
     [
       "/StmF /Identity (streams en claro, cadenas cifradas)",
@@ -418,7 +425,7 @@ describe("cifrados hechos a mano", () => {
       true,
     ],
   ])(
-    "V4 con %s: pdf-protegido de ese archivo, no páginas en blanco",
+    "V4 con %s: pdf-protegido de ese archivo",
     async (_caso, encrypt, cifrarStreams) => {
       const raro = pdfCifradoAMano(["FILTROS-1"], {
         seguridad: { R: 4, id: ID },
@@ -426,20 +433,20 @@ describe("cifrados hechos a mano", () => {
         encrypt,
       });
       expect(await textosPdfjs(raro)).toEqual(["FILTROS-1"]);
-      expect(await unirYVer(BUENO_A, raro, BUENO_C)).toEqual({
-        codigo: "pdf-protegido",
-        archivo: 1,
-      });
+      await seRechazaComoProtegido(raro);
     },
   );
 
-  it("V4 con un filtro /CFM /None (cifrado que no cifra): se une con su texto", async () => {
+  // Un /Encrypt bien hecho cuenta como cifrado aunque su filtro no cifre nada,
+  // como en qpdf (el servidor).
+  it("V4 con un filtro /CFM /None (cifrado que no cifra): pdf-protegido", async () => {
     const nulo = pdfCifradoAMano(["NONE-1"], {
       seguridad: { R: 4, id: ID },
       cifrar: () => false,
       encrypt: (normal) => normal.replace("/CFM /V2", "/CFM /None"),
     });
-    await seUneComoLoVePdfjs(nulo);
+    expect(await textosPdfjs(nulo)).toEqual(["NONE-1"]);
+    await seRechazaComoProtegido(nulo);
   });
 
   it("el trailer apunta /Encrypt a un objeto que no existe: se trata como sin cifrar, como pdf.js", async () => {
@@ -458,33 +465,58 @@ describe("cifrados hechos a mano", () => {
     await seUneComoLoVePdfjs(conNull);
   });
 
-  // Según la especificación (ISO 32000-1, 7.3.7), un /Encrypt que no es un
-  // diccionario no cifra nada: pdf.js lo abre como un PDF normal. pdf-lib solo
-  // mira si `lookup(Encrypt)` da algo (un número o una lista cuentan), así que
-  // `abrirPdf` solo lo trata como cifrado si es un `PDFDict`.
+  // Un /Encrypt que existe pero no es un diccionario está mal hecho: pdf.js lo
+  // abre como un PDF normal, pero el servidor (pikepdf) lo da por dañado, y
+  // unir hace lo mismo.
   it.each([
     ["un número", "/Encrypt 5"],
     ["una lista", "/Encrypt []"],
-  ])("un PDF sin cifrar con /Encrypt %s se une", async (_caso, entrada) => {
-    const raro = pdfClasico(
-      objetosDocumento(["NO-CIFRADO"]),
-      `${entrada} ${TRAILER_ID}`,
+  ])(
+    "un PDF con /Encrypt %s: pdf-danado de ese archivo, como en el servidor",
+    async (_caso, entrada) => {
+      const raro = pdfClasico(
+        objetosDocumento(["NO-CIFRADO"]),
+        `${entrada} ${TRAILER_ID}`,
+      );
+      expect(await unirYVer(BUENO_A, raro, BUENO_C)).toEqual({
+        codigo: "pdf-danado",
+        archivo: 1,
+      });
+    },
+  );
+
+  // Las entradas del /Encrypt pueden ser referencias a otros objetos.
+  it("un /Encrypt con /O, /U y /P como objetos aparte: pdf-protegido, no dañado", async () => {
+    const { objetos, encrypt } = objetosCifrados(["INDIRECTO"]);
+    const base = objetos.length;
+    const valores: string[] = [];
+    const indirecto = encrypt.replace(
+      /\/(O|U|P) (<[0-9a-f]+>|-?\d+)/g,
+      (_todo, clave: string, valor: string) => {
+        valores.push(valor);
+        return `/${clave} ${base + valores.length} 0 R`;
+      },
     );
-    await seUneComoLoVePdfjs(raro);
+    expect(valores).toHaveLength(3);
+    const raro = pdfClasico(
+      [...objetos, ...valores, indirecto],
+      `/Encrypt ${base + valores.length + 1} 0 R ${TRAILER_ID}`,
+    );
+    expect(await textosPdfjs(raro)).toEqual(["INDIRECTO"]);
+    await seRechazaComoProtegido(raro);
   });
 
   // Un PDF cifrado sin /ID en el trailer (la especificación lo exige, pero hay
   // generadores que no lo ponen y entonces la clave se calcula con un /ID
-  // vacío). pdf.js lo abre sin pedir nada. pdf-lib, al descifrar, hace
-  // `lookup(trailerInfo.ID, PDFArray)` y lanza; `abrirPdf` le añade un /ID
-  // vacío al final, como hace pdf.js.
-  it("cifrado solo de propietario y sin /ID: se une como lo ve pdf.js", async () => {
+  // vacío). pdf.js lo abre sin pedir nada. Como no se descifra, el /ID no
+  // importa: está cifrado y bien hecho, así que protegido.
+  it("cifrado solo de propietario y sin /ID: pdf-protegido", async () => {
     const sinId = pdfCifradoAMano(["SIN-ID"], {
       seguridad: { R: 3, id: new Uint8Array() },
       conId: false,
     });
     expect(await textosPdfjs(sinId)).toEqual(["SIN-ID"]);
-    await seUneComoLoVePdfjs(sinId);
+    await seRechazaComoProtegido(sinId);
   });
 
   it.each([
@@ -517,31 +549,34 @@ describe("cifrados hechos a mano", () => {
       "con /O demasiado corto",
       (n: string) => n.replace(/\/O <[0-9a-f]+>/, "/O <00>"),
     ],
+    [
+      "con /V 4 y un /CFM que no existe",
+      (n: string) =>
+        n
+          .replace("/V 2 /R 3 /Length 128", "/V 4 /R 4 /Length 128")
+          .replace(
+            / >>$/,
+            " /CF << /StdCF << /CFM /Inventado >> >> /StmF /StdCF /StrF /StdCF >>",
+          ),
+    ],
   ])(
-    "/Encrypt %s: falla como dañado, señalando ese archivo, nunca desconocido",
+    "/Encrypt %s: falla como dañado, señalando ese archivo, nunca protegido ni desconocido",
     async (_caso, cambiar) => {
       const raro = pdfCifradoAMano(["ROTO"], { encrypt: cambiar });
-      const desenlace = await unirYVer(BUENO_A, raro, BUENO_C);
-      if ("textos" in desenlace) {
-        // Si se une, que sea porque se ve como en pdf.js.
-        expect(desenlace.textos).toEqual([
-          "A1",
-          ...((await textosPdfjs(raro)) ?? ["(pdf.js no lo abre)"]),
-          "C1",
-        ]);
-      } else {
-        // Dañado y no protegido: un /Encrypt incompleto o con una /V o /R que
-        // no existe no se arregla con la contraseña (un lector tampoco suele
-        // abrirlo), así que el consejo de pdf-protegido no serviría; el de
-        // guardarlo de nuevo, quizá sí.
-        expect(desenlace).toEqual({ codigo: "pdf-danado", archivo: 1 });
-      }
+      // Dañado y no protegido: un /Encrypt incompleto o con una /V, /R,
+      // /Length o /CFM que no existe no se arregla con la contraseña (un lector
+      // tampoco suele abrirlo), así que el consejo de pdf-protegido no
+      // serviría; el de guardarlo de nuevo, quizá sí.
+      expect(await unirYVer(BUENO_A, raro, BUENO_C)).toEqual({
+        codigo: "pdf-danado",
+        archivo: 1,
+      });
     },
   );
 });
 
 describe("cifrado y revisiones incrementales", () => {
-  it("un cifrado al que una revisión añade una página cifrada: salen las dos", async () => {
+  it("un cifrado al que una revisión añade una página cifrada: pdf-protegido", async () => {
     const { cifrarObjeto } = prepararCifrado({ R: 3, id: ID });
     const base = pdfCifradoAMano(["REV-1"]);
     // El /Encrypt de la base es el objeto 6; la página nueva, 7 y 8.
@@ -561,10 +596,10 @@ describe("cifrado y revisiones incrementales", () => {
       `/Encrypt 6 0 R ${TRAILER_ID}`,
     );
     expect(await textosPdfjs(revisado)).toEqual(["REV-1", "REV-2"]);
-    await seUneComoLoVePdfjs(revisado);
+    await seRechazaComoProtegido(revisado);
   });
 
-  it("un PDF sin cifrar que una revisión cifra entero: se une con su texto", async () => {
+  it("un PDF sin cifrar que una revisión cifra entero: pdf-protegido", async () => {
     const { O, U, cifrarObjeto } = prepararCifrado({ R: 3, id: ID });
     const base = pdfClasico(objetosDocumento(["VIEJO"]));
     const revisado = anadirRevision(
@@ -582,17 +617,16 @@ describe("cifrado y revisiones incrementales", () => {
       `/Encrypt 6 0 R ${TRAILER_ID}`,
     );
     expect(await textosPdfjs(revisado)).toEqual(["NUEVO"]);
-    await seUneComoLoVePdfjs(revisado);
+    await seRechazaComoProtegido(revisado);
   });
 
-  // Raro, pero daba un resultado mal sin avisar: un PDF cifrado al que una
-  // revisión le quita el cifrado reescribiendo sus objetos en claro, con un
-  // trailer nuevo sin /Encrypt. pdf.js (y qpdf) usan el trailer más reciente y
-  // lo ven sin cifrar. pdf-lib junta todos los trailers (`Encrypt` nuevo ||
-  // `Encrypt` viejo) y «descifraba» los objetos que ya estaban en claro.
-  // `abrirPdf` mira el trailer al que apunta el último `startxref`: si está
-  // completo y no trae /Encrypt, lo abre sin descifrar.
-  it("un cifrado al que una revisión le quita el cifrado: se ve como en pdf.js", async () => {
+  // Un PDF cifrado al que una revisión le quita el cifrado reescribiendo sus
+  // objetos en claro, con un trailer nuevo sin /Encrypt. pdf.js (y qpdf) usan
+  // el trailer más reciente y lo ven sin cifrar. pdf-lib junta todos los
+  // trailers y ve el /Encrypt viejo. Ninguna vista sirve para dar por no
+  // cifrado lo que otra ve cifrado: se rechaza de más (diferencia con el
+  // servidor, apuntada en la decisión 0004).
+  it("un cifrado al que una revisión le quita el cifrado: pdf-protegido", async () => {
     const base = pdfCifradoAMano(["CIFRADO"]);
     const descifrado = anadirRevision(
       base,
@@ -600,37 +634,30 @@ describe("cifrado y revisiones incrementales", () => {
       TRAILER_ID,
     );
     expect(await textosPdfjs(descifrado)).toEqual(["EN-CLARO"]);
-    await seUneComoLoVePdfjs(descifrado);
+    await seRechazaComoProtegido(descifrado);
   });
 });
 
 describe("el trailer que vale (el del último startxref)", () => {
-  /** Desplazamiento de la tabla xref a la que apunta el último `startxref`. */
-  function ultimoStartxref(datos: Uint8Array): number {
-    return Number(/startxref\s+(\d+)\s+%%EOF\s*$/.exec(latin1(datos))?.[1]);
-  }
-
-  it("como en un PDF linealizado: el último startxref apunta a un trailer anterior con /Encrypt y el último trailer solo trae /Size", async () => {
+  it("como en un PDF linealizado: el último startxref apunta a un trailer anterior con /Encrypt y el último trailer solo trae /Size: pdf-protegido", async () => {
     const base = pdfCifradoAMano(["LINEAL"]);
     const final = bytes(
-      `${latin1(base)}xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 7 >>\nstartxref\n${ultimoStartxref(base)}\n%%EOF\n`,
+      `${latin1(base)}xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 7 >>\nstartxref\n${startxrefFinal(base)}\n%%EOF\n`,
     );
     expect(await textosPdfjs(final)).toEqual(["LINEAL"]);
-    await seUneComoLoVePdfjs(final);
+    await seRechazaComoProtegido(final);
   });
 
-  it("si el trailer más reciente no está completo (sin /Root), vale lo que lee pdf-lib", async () => {
+  it("si el trailer más reciente no está completo (sin /Root), vale lo que lee pdf-lib: cifrado, pdf-protegido", async () => {
     const base = pdfCifradoAMano(["INCOMPLETO"]);
     const texto = latin1(base);
     const final = bytes(
-      `${texto}xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 7 /Prev ${ultimoStartxref(base)} >>\nstartxref\n${texto.length}\n%%EOF\n`,
+      `${texto}xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 7 /Prev ${startxrefFinal(base)} >>\nstartxref\n${texto.length}\n%%EOF\n`,
     );
-    expect(await unirYVer(BUENO_A, final, BUENO_C)).toEqual({
-      textos: ["A1", "INCOMPLETO", "C1"],
-    });
+    await seRechazaComoProtegido(final);
   });
 
-  it("V4 con /StmF y /StrF de nombre distinto pero que cifran igual: se une con su texto", async () => {
+  it("V4 con /StmF y /StrF de nombre distinto pero que cifran igual: pdf-protegido", async () => {
     const dosNombres = pdfCifradoAMano(["DOS-NOMBRES"], {
       seguridad: { R: 4, id: ID },
       encrypt: (normal) =>
@@ -643,27 +670,433 @@ describe("el trailer que vale (el del último startxref)", () => {
     });
     expect(latin1(dosNombres)).toContain("/StrF /Otro");
     expect(latin1(dosNombres)).toContain("/Otro << /CFM /V2");
-    await seUneComoLoVePdfjs(dosNombres);
+    await seRechazaComoProtegido(dosNombres);
+  });
+});
+
+// --- Engañar a la detección del cifrado ----------------------------------------------
+
+/** Desplazamiento al que apunta el último `startxref` del archivo. */
+function startxrefFinal(datos: Uint8Array): number {
+  return Number(/startxref\s+(\d+)\s+%%EOF\s*$/.exec(latin1(datos))?.[1]);
+}
+
+/** Un entero de `ancho` bytes, el más significativo primero (para `/W`). */
+function enteroBinario(valor: number, ancho: number): string {
+  let salida = "";
+  for (let i = ancho - 1; i >= 0; i--) {
+    salida += String.fromCharCode(Math.floor(valor / 256 ** i) % 256);
+  }
+  return salida;
+}
+
+/**
+ * PDF 1.5 con xref stream sin comprimir (`/W [1 4 2]`) en vez de tabla y
+ * trailer. Los objetos de `enObjStm` (diccionarios, no streams) van dentro de
+ * un object stream sin comprimir; el resto, sueltos. El object stream es el
+ * objeto n+1 y el xref stream, el n+2.
+ */
+function pdfConXrefStream(
+  objetos: readonly Objeto[],
+  {
+    enObjStm = [],
+    trailer = "",
+  }: { readonly enObjStm?: readonly number[]; readonly trailer?: string } = {},
+): Uint8Array<ArrayBuffer> {
+  const numeroObjStm = objetos.length + 1;
+  const numeroXref = objetos.length + 2;
+  let texto = "%PDF-1.5\n%\xe2\xe3\xcf\xd3\n";
+  const entradas: string[] = [
+    enteroBinario(0, 1) + enteroBinario(0, 4) + enteroBinario(65535, 2),
+  ];
+  objetos.forEach((objeto, i) => {
+    const numero = i + 1;
+    const indice = enObjStm.indexOf(numero);
+    if (indice >= 0) {
+      entradas.push(
+        enteroBinario(2, 1) +
+          enteroBinario(numeroObjStm, 4) +
+          enteroBinario(indice, 2),
+      );
+      return;
+    }
+    entradas.push(
+      enteroBinario(1, 1) +
+        enteroBinario(texto.length, 4) +
+        enteroBinario(0, 2),
+    );
+    texto += cuerpo(numero, objeto);
+  });
+  let cabecera = "";
+  let cuerpos = "";
+  for (const numero of enObjStm) {
+    cabecera += `${numero} ${cuerpos.length} `;
+    cuerpos += `${objetos[numero - 1] as string}\n`;
+  }
+  entradas.push(
+    enteroBinario(1, 1) + enteroBinario(texto.length, 4) + enteroBinario(0, 2),
+  );
+  texto += cuerpo(numeroObjStm, {
+    dict: `/Type /ObjStm /N ${enObjStm.length} /First ${cabecera.length}`,
+    datos: cabecera + cuerpos,
+  });
+  const inicioXref = texto.length;
+  entradas.push(
+    enteroBinario(1, 1) + enteroBinario(inicioXref, 4) + enteroBinario(0, 2),
+  );
+  texto += cuerpo(numeroXref, {
+    dict: `/Type /XRef /Size ${numeroXref + 1} /W [1 4 2] /Root 1 0 R ${trailer}`,
+    datos: entradas.join(""),
+  });
+  texto += `startxref\n${inicioXref}\n%%EOF\n`;
+  return bytes(texto);
+}
+
+/**
+ * Como `pdfCifradoAMano` (R3), pero devuelve los objetos y el diccionario
+ * /Encrypt por separado para montarlos a mano.
+ */
+function objetosCifrados(marcas: readonly string[]) {
+  const seguridad: Seguridad = { R: 3, id: ID };
+  const { O, U, cifrarObjeto } = prepararCifrado(seguridad);
+  const objetos = objetosDocumento(marcas).map((objeto, i) =>
+    typeof objeto === "string"
+      ? objeto
+      : { dict: objeto.dict, datos: cifrarObjeto(i + 1, objeto.datos) },
+  );
+  return { objetos, encrypt: diccionarioEncrypt(seguridad, O, U) };
+}
+
+/**
+ * Lo único que vale con un PDF raro: falla como protegido o dañado señalando
+ * ese archivo, o se une enseñando lo mismo que pdf.js. Y si se une, ninguna
+ * página es basura cifrada: cada una enseña una de las marcas que se pusieron.
+ */
+async function nuncaIlegible(
+  raro: Uint8Array,
+  marcas: readonly string[],
+): Promise<void> {
+  const desenlace = await unirYVer(BUENO_A, raro, BUENO_C);
+  if ("codigo" in desenlace) {
+    expect(["pdf-protegido", "pdf-danado"]).toContain(desenlace.codigo);
+    expect(desenlace.archivo).toBe(1);
+    return;
+  }
+  const vista = await textosPdfjs(raro);
+  expect(desenlace.textos).toEqual(["A1", ...(vista ?? []), "C1"]);
+  for (const texto of desenlace.textos.slice(1, -1)) {
+    expect(marcas, "una página unida es basura cifrada").toContain(texto);
+  }
+}
+
+describe("intentos de engañar a la detección del cifrado", () => {
+  // La especificación deja escribir el /Encrypt directo en el trailer; pdf.js
+  // lo descifra y el servidor (qpdf) lo da por protegido.
+  it("/Encrypt como diccionario directo en el trailer (no como objeto aparte): pdf-protegido", async () => {
+    const { objetos, encrypt } = objetosCifrados(["DIRECTO"]);
+    const directo = pdfClasico(objetos, `/Encrypt ${encrypt} ${TRAILER_ID}`);
+    expect(await textosPdfjs(directo)).toEqual(["DIRECTO"]);
+    await seRechazaComoProtegido(directo);
+  });
+
+  it("/Encrypt como diccionario directo en un xref stream: pdf-protegido", async () => {
+    const { objetos, encrypt } = objetosCifrados(["XREF-DIRECTO"]);
+    const directo = pdfConXrefStream(objetos, {
+      trailer: `/Encrypt ${encrypt} ${TRAILER_ID}`,
+    });
+    expect(await textosPdfjs(directo)).toEqual(["XREF-DIRECTO"]);
+    await seRechazaComoProtegido(directo);
+  });
+
+  it("cifrado con xref stream y /Encrypt indirecto: pdf-protegido", async () => {
+    const { objetos, encrypt } = objetosCifrados(["XREF"]);
+    const conXref = pdfConXrefStream([...objetos, encrypt], {
+      trailer: `/Encrypt ${objetos.length + 1} 0 R ${TRAILER_ID}`,
+    });
+    expect(await textosPdfjs(conXref)).toEqual(["XREF"]);
+    await seRechazaComoProtegido(conXref);
+  });
+
+  // La especificación no deja guardar el /Encrypt en un object stream, pero
+  // si el object stream va en claro, se puede leer: está cifrado.
+  it("/Encrypt dentro de un object stream: pdf-protegido o pdf-danado, nunca unido", async () => {
+    const { objetos, encrypt } = objetosCifrados(["OBJSTM"]);
+    const numeroEncrypt = objetos.length + 1;
+    const enObjStm = pdfConXrefStream([...objetos, encrypt], {
+      enObjStm: [numeroEncrypt],
+      trailer: `/Encrypt ${numeroEncrypt} 0 R ${TRAILER_ID}`,
+    });
+    const desenlace = await unirYVer(BUENO_A, enObjStm, BUENO_C);
+    expect(desenlace).toHaveProperty("archivo", 1);
+    expect(["pdf-protegido", "pdf-danado"]).toContain(
+      "codigo" in desenlace ? desenlace.codigo : "unido",
+    );
+  });
+
+  // Un stream no es un diccionario: pdf.js no descifra y enseña la página en
+  // blanco; el servidor (qpdf) lo da por dañado.
+  it("/Encrypt indirecto que apunta a un stream: nunca páginas ilegibles", async () => {
+    const { objetos, encrypt } = objetosCifrados(["STREAM"]);
+    const entradas = encrypt.slice(2, -2);
+    const conStream = pdfClasico(
+      [...objetos, { dict: entradas, datos: "" }],
+      `/Encrypt ${objetos.length + 1} 0 R ${TRAILER_ID}`,
+    );
+    await nuncaIlegible(conStream, ["STREAM"]);
+  });
+
+  it.each([
+    ["con el nombre escrito con #45 (/#45ncrypt)", "/#45ncrypt "],
+    ["con nulos y saltos de página como separadores", "/Encrypt\x00\x0c"],
+  ])("/Encrypt %s: pdf-protegido", async (_caso, clave) => {
+    const { objetos, encrypt } = objetosCifrados(["NOMBRE"]);
+    const raro = pdfClasico(
+      [...objetos, encrypt],
+      `${clave}${objetos.length + 1}\x0c0\x00R ${TRAILER_ID}`,
+    );
+    expect(await textosPdfjs(raro)).toEqual(["NOMBRE"]);
+    await seRechazaComoProtegido(raro);
+  });
+
+  it("el trailer va tras un comentario y con comentarios dentro: pdf-protegido", async () => {
+    const base = pdfCifradoAMano(["COMENTARIO"]);
+    const raro = bytes(
+      latin1(base).replace(
+        "trailer\n<<",
+        "trailer % el trailer\n<< % dentro\n",
+      ),
+    );
+    expect(await textosPdfjs(raro)).toEqual(["COMENTARIO"]);
+    await seRechazaComoProtegido(raro);
+  });
+
+  it("dos startxref al final con el mismo desplazamiento: pdf-protegido", async () => {
+    const base = pdfCifradoAMano(["DOS-STARTXREF"]);
+    const doble = bytes(
+      `${latin1(base)}startxref\n${startxrefFinal(base)}\n%%EOF\n`,
+    );
+    await seRechazaComoProtegido(doble);
+  });
+
+  // Un PDF sin cifrar al que una revisión cifra (obj. 5 y su /Encrypt), con
+  // un `startxref` de más al final que apunta a la tabla de la revisión vieja.
+  // pdf.js (y qpdf) leen desde esa tabla: sin cifrar y con el contenido viejo.
+  // pdf-lib se queda con la última copia de cada objeto en el archivo: la
+  // cifrada.
+  it("un startxref de más que apunta a la revisión sin cifrar: nunca páginas ilegibles", async () => {
+    const { O, U, cifrarObjeto } = prepararCifrado({ R: 3, id: ID });
+    const base = pdfClasico(objetosDocumento(["VIEJO"]));
+    const revisado = anadirRevision(
+      base,
+      new Map<number, Objeto>([
+        [
+          5,
+          {
+            dict: "",
+            datos: cifrarObjeto(5, "BT /F1 18 Tf 20 20 Td (NUEVO) Tj ET"),
+          },
+        ],
+        [6, diccionarioEncrypt({ R: 3, id: ID }, O, U)],
+      ]),
+      `/Encrypt 6 0 R ${TRAILER_ID}`,
+    );
+    const vuelta = bytes(
+      `${latin1(revisado)}startxref\n${startxrefFinal(base)}\n%%EOF\n`,
+    );
+    expect(await textosPdfjs(vuelta)).toEqual(["VIEJO"]);
+    await nuncaIlegible(vuelta, ["VIEJO", "NUEVO"]);
+  });
+
+  it("un startxref de más que apunta a la revisión cifrada de un PDF ya descifrado: nunca páginas ilegibles", async () => {
+    const base = pdfCifradoAMano(["CIFRADO"]);
+    const descifrado = anadirRevision(
+      base,
+      new Map<number, Objeto>([[5, contenido("EN-CLARO")]]),
+      TRAILER_ID,
+    );
+    const vuelta = bytes(
+      `${latin1(descifrado)}startxref\n${startxrefFinal(base)}\n%%EOF\n`,
+    );
+    await nuncaIlegible(vuelta, ["CIFRADO", "EN-CLARO"]);
+  });
+
+  it("una revisión cuyo /Prev apunta a sí misma: pdf-protegido, sin colgarse", async () => {
+    const base = pdfCifradoAMano(["BUCLE"]);
+    const revisado = anadirRevision(
+      base,
+      new Map<number, Objeto>([[3, FUENTE]]),
+      `/Encrypt 6 0 R ${TRAILER_ID}`,
+    );
+    const propio = startxrefFinal(revisado);
+    const bucle = bytes(
+      latin1(revisado).replace(
+        `/Prev ${startxrefFinal(base)}`,
+        `/Prev ${propio}`,
+      ),
+    );
+    await seRechazaComoProtegido(bucle);
+  });
+
+  it("un PDF sin cifrar con /Prev en bucle entre dos revisiones: se une como lo ve pdf.js", async () => {
+    // Hueco en el trailer de la base para escribir luego su /Prev sin mover
+    // nada de lo que va detrás.
+    const hueco = " ".repeat(24);
+    const base = pdfClasico(objetosDocumento(["BUCLE-CLARO"]), hueco);
+    const revisado = anadirRevision(
+      base,
+      new Map<number, Objeto>([[3, FUENTE]]),
+    );
+    // La base apunta con /Prev a la revisión, y la revisión a la base.
+    const texto = latin1(revisado);
+    const bucle = bytes(
+      texto.replace(hueco, `/Prev ${startxrefFinal(revisado)}`.padEnd(24)),
+    );
+    expect(latin1(bucle)).not.toBe(texto);
+    await seUneComoLoVePdfjs(bucle);
+  });
+
+  // Como la de «una revisión le quita el cifrado»: se rechaza de más.
+  it("una revisión con xref stream que quita el cifrado de un PDF con trailer clásico: pdf-protegido", async () => {
+    const base = pdfCifradoAMano(["CLASICO"]);
+    let texto = latin1(base);
+    const enClaro = texto.length;
+    texto += cuerpo(5, contenido("XREF-EN-CLARO"));
+    const inicioXref = texto.length;
+    const entradas =
+      enteroBinario(1, 1) +
+      enteroBinario(enClaro, 4) +
+      enteroBinario(0, 2) +
+      enteroBinario(1, 1) +
+      enteroBinario(inicioXref, 4) +
+      enteroBinario(0, 2);
+    texto += cuerpo(7, {
+      dict: `/Type /XRef /Size 8 /W [1 4 2] /Index [5 1 7 1] /Root 1 0 R /Prev ${startxrefFinal(base)} ${TRAILER_ID}`,
+      datos: entradas,
+    });
+    texto += `startxref\n${inicioXref}\n%%EOF\n`;
+    const revisado = bytes(texto);
+    expect(await textosPdfjs(revisado)).toEqual(["XREF-EN-CLARO"]);
+    await seRechazaComoProtegido(revisado);
+  });
+
+  /**
+   * Un PDF linealizado: el diccionario de linealización al principio y, tras
+   * él, la tabla de la primera página, que pdf.js lee en vez de la del último
+   * `startxref`. Las dos tablas tienen todos los objetos.
+   */
+  function linealizado(
+    trailerPrimera: string,
+    trailerFinal: string,
+  ): Uint8Array<ArrayBuffer> {
+    const { objetos, encrypt } = objetosCifrados(["LIN-1"]);
+    const todos = [...objetos, encrypt];
+    const numeroLineal = todos.length + 1;
+    const tabla = (offsets: readonly number[]) =>
+      `xref\n0 ${offsets.length + 1}\n0000000000 65535 f \n${offsets
+        .map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`)
+        .join("")}`;
+    const montar = (largo: number, offsets: readonly number[]) => {
+      let texto = "%PDF-1.4\n%\xe2\xe3\xcf\xd3\n";
+      const inicioLineal = texto.length;
+      texto += cuerpo(
+        numeroLineal,
+        `<< /Linearized 1 /L ${String(largo).padStart(10, "0")} /H [1 1] /O 4 /E 1 /N 1 /T 1 >>`,
+      );
+      texto += `${tabla([...offsets.slice(0, -1), inicioLineal])}trailer\n<< /Size ${numeroLineal + 1} /Root 1 0 R ${trailerPrimera} >>\nstartxref\n0\n%%EOF\n`;
+      const nuevos: number[] = [];
+      todos.forEach((objeto, i) => {
+        nuevos.push(texto.length);
+        texto += cuerpo(i + 1, objeto);
+      });
+      nuevos.push(inicioLineal);
+      const inicioFinal = texto.length;
+      texto += `${tabla(nuevos)}trailer\n<< /Size ${numeroLineal + 1} ${trailerFinal} >>\nstartxref\n${inicioFinal}\n%%EOF\n`;
+      return { texto, nuevos };
+    };
+    // Dos pasadas: los tamaños son de ancho fijo, así que la segunda cuadra.
+    const primera = montar(0, new Array(numeroLineal).fill(0));
+    const segunda = montar(primera.texto.length, primera.nuevos);
+    return bytes(segunda.texto);
+  }
+
+  // pdf.js lee un linealizado desde la tabla de la primera página (la que va
+  // detrás del diccionario de linealización), no desde el último startxref:
+  // ve el /Encrypt y lo descifra.
+  it("linealizado con /Encrypt solo en el trailer de la primera página y el último startxref en la tabla principal: nunca páginas ilegibles", async () => {
+    const raro = linealizado(
+      `/Encrypt 6 0 R ${TRAILER_ID}`,
+      `/Root 1 0 R ${TRAILER_ID}`,
+    );
+    expect(await textosPdfjs(raro)).toEqual(["LIN-1"]);
+    await nuncaIlegible(raro, ["LIN-1"]);
+  });
+
+  it("linealizado con /Encrypt en los dos trailers: pdf-protegido", async () => {
+    const raro = linealizado(
+      `/Encrypt 6 0 R ${TRAILER_ID}`,
+      `/Root 1 0 R /Encrypt 6 0 R ${TRAILER_ID}`,
+    );
+    expect(await textosPdfjs(raro)).toEqual(["LIN-1"]);
+    await seRechazaComoProtegido(raro);
+  });
+
+  // Sin tabla ni trailer, pdf-lib recupera el catálogo buscándolo entre los
+  // objetos, pero no sabe que hay un /Encrypt.
+  it("cifrado de verdad, pero sin xref, trailer ni startxref (recuperación): nunca páginas ilegibles", async () => {
+    const { objetos, encrypt } = objetosCifrados(["SIN-TRAILER"]);
+    const completo = latin1(pdfClasico([...objetos, encrypt], TRAILER_ID));
+    const sinTrailer = bytes(completo.slice(0, completo.indexOf("xref\n")));
+    await nuncaIlegible(sinTrailer, ["SIN-TRAILER"]);
+  });
+
+  it("cifrado de verdad con trailer pero sin xref ni startxref: pdf-protegido", async () => {
+    const base = latin1(pdfCifradoAMano(["SOLO-TRAILER"]));
+    const sinTabla = bytes(
+      base.slice(0, base.indexOf("xref\n")) +
+        base.slice(base.indexOf("trailer\n"), base.indexOf("startxref")),
+    );
+    await seRechazaComoProtegido(sinTabla);
+  });
+
+  // pdf-lib no sabe leer un xref stream sin /W y recupera los objetos
+  // buscándolos, sin trailer: el diccionario de cifrado sigue ahí.
+  it("AES-128 con object streams y el /W del xref stream roto: nunca páginas ilegibles", async () => {
+    const documento = await PDFDocument.load(
+      pdfClasico(objetosDocumento(["W-ROTO"])),
+    );
+    documento.encrypt({
+      ownerPassword: "propietario-de-prueba",
+      algorithm: "AES-128",
+    });
+    const cifrado = latin1(await documento.save({ useObjectStreams: true }));
+    expect(cifrado).toContain("/W [");
+    const roto = bytes(cifrado.replace("/W [", "/X ["));
+    await nuncaIlegible(roto, ["W-ROTO"]);
+    expect(await unirYVer(BUENO_A, roto, BUENO_C)).toHaveProperty(
+      "codigo",
+      "pdf-protegido",
+    );
+  });
+
+  it("cifrado con el último startxref más allá del final del archivo: pdf-protegido", async () => {
+    const base = latin1(pdfCifradoAMano(["LEJOS"]));
+    const lejos = bytes(base.replace(/startxref\n\d+/, "startxref\n999999999"));
+    await seRechazaComoProtegido(lejos);
   });
 });
 
 describe("objetos cifrados y sin cifrar en el mismo archivo", () => {
-  it("un stream que no se cifró en un PDF cifrado: no se une en silencio con basura", async () => {
+  it("un stream que no se cifró en un PDF cifrado: pdf-protegido, no se une con basura", async () => {
     // El contenido de la página 2 (objeto 7) se escribió en claro, mal. Un
     // lector lo «descifra» y le sale basura: la página sale en blanco en
-    // pdf.js. El resultado no debe enseñar otra cosa que lo que ve pdf.js.
+    // pdf.js. Como no se descifra, manda el /Encrypt: protegido.
     const mezclado = pdfCifradoAMano(["BIEN", "MAL"], {
       cifrar: (numero) => numero !== 7,
     });
     const vista = await textosPdfjs(mezclado);
     expect(vista?.[0]).toBe("BIEN");
     expect(vista?.[1]).not.toBe("MAL");
-    const desenlace = await unirYVer(BUENO_A, mezclado, BUENO_C);
-    if ("textos" in desenlace) {
-      expect(desenlace.textos).toEqual(["A1", ...(vista ?? []), "C1"]);
-    } else {
-      expect(desenlace).toEqual({ codigo: "pdf-danado", archivo: 1 });
-    }
+    await seRechazaComoProtegido(mezclado);
   });
 });
 
@@ -825,7 +1258,7 @@ describe("bytes que el worker recibe sin validar", () => {
 
 describe("cifrados con object streams (como guardan casi todos los programas hoy)", () => {
   it.each(["RC4-128", "AES-128", "AES-256"] as const)(
-    "%s solo de propietario, con object streams: se une con su texto",
+    "%s solo de propietario, con object streams: pdf-protegido",
     async (algoritmo) => {
       const documento = await PDFDocument.load(
         pdfClasico(objetosDocumento(["OBJSTM-1", "OBJSTM-2"])),
@@ -838,7 +1271,8 @@ describe("cifrados con object streams (como guardan casi todos los programas hoy
       const cifrado = await documento.save({ useObjectStreams: true });
       expect(latin1(cifrado)).toContain("/ObjStm");
       expect(latin1(cifrado)).not.toContain("OBJSTM-1");
-      await seUneComoLoVePdfjs(cifrado);
+      expect(await textosPdfjs(cifrado)).toEqual(["OBJSTM-1", "OBJSTM-2"]);
+      await seRechazaComoProtegido(cifrado);
     },
   );
 });

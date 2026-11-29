@@ -186,7 +186,7 @@ export const textos = {
     unir: {
       nombre: "Unir PDF",
       descripcion:
-        "Junta varios PDF en uno solo, en el orden que elijas. Arrastra o usa las flechas para ordenarlos. Si algún PDF tiene restricciones para imprimir o copiar, el resultado sale sin ellas.",
+        "Junta varios PDF en uno solo, en el orden que elijas. Arrastra o usa las flechas para ordenarlos.",
     },
     comprimir: {
       nombre: "Comprimir PDF",
@@ -199,7 +199,7 @@ export const textos = {
     unir: {
       /** Lo que conviene saber antes de unir. */
       antesDeUnir:
-        "Si alguno de los PDF tiene una firma digital, en el unido deja de ser válida.",
+        "No admite PDF protegidos con contraseña o con restricciones (de impresión, copia o edición). Si alguno de los PDF tiene una firma digital, en el unido deja de ser válida.",
     },
     comprimir: {
       titulo: "Nivel de compresión",
@@ -264,7 +264,7 @@ export const textos = {
    */
   erroresDeArchivo: {
     "pdf-protegido": (nombre: string, posicion?: number) =>
-      `${archivoEnError(nombre, posicion)} está protegido con contraseña o de una forma que no se puede abrir aquí. ${consejos.protegido}`,
+      `${archivoEnError(nombre, posicion)} está protegido con contraseña, con restricciones (de impresión, copia o edición) o con certificado. ${consejos.protegido}`,
     "pdf-danado": (nombre: string, posicion?: number) =>
       `${archivoEnError(nombre, posicion)} está dañado o no es un PDF válido. ${consejos.danado}`,
   } satisfies Partial<
