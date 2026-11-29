@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { textos } from "@/textos/es";
 import {
   type CodigoError,
@@ -14,6 +14,12 @@ import {
 } from "./contrato";
 import { crearPdfDePrueba } from "./pruebas/pdf-de-prueba";
 import { herramientas, obtenerHerramienta } from "./registro";
+
+beforeAll(async () => {
+  // La primera carga del motor de unir (pdf-lib) tarda: que no cuente en la
+  // primera prueba que une, que con todos los archivos en paralelo pasaba de 5 s.
+  await import("./unir/protocolo");
+}, 120_000);
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 

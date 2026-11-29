@@ -499,7 +499,7 @@ describe("imágenes base fijadas por digest", () => {
     expect(efectivo(base, "proxy", "image")).toMatch(CON_DIGEST);
   });
 
-  it("Dependabot vigila las imágenes base y las acciones", () => {
+  it("Dependabot vigila las imágenes base, las acciones, npm y uv", () => {
     const texto = lineasYaml(leer(".github/dependabot.yml")).join("\n");
     expect(texto).toMatch(
       /package-ecosystem: docker\n\s*directories:\n\s*- \/apps\/web\n\s*- \/apps\/api\n/,
@@ -510,12 +510,16 @@ describe("imágenes base fijadas por digest", () => {
     expect(texto).toMatch(
       /package-ecosystem: github-actions\n\s*directory: \/\n/,
     );
+    expect(texto).toMatch(
+      /package-ecosystem: npm\n\s*directory: \/apps\/web\n/,
+    );
+    expect(texto).toMatch(/package-ecosystem: uv\n\s*directory: \/apps\/api\n/);
   });
 
   it("Dependabot espera 7 días y no propone saltos de serie de Node ni de Python", () => {
     const texto = lineasYaml(leer(".github/dependabot.yml")).join("\n");
     const bloques = texto.split(/\n {2}- package-ecosystem: /).slice(1);
-    expect(bloques).toHaveLength(3);
+    expect(bloques).toHaveLength(5);
     for (const bloque of bloques) {
       expect(bloque).toMatch(/\n {4}cooldown:\n {6}default-days: 7(\n|$)/);
     }
@@ -526,6 +530,17 @@ describe("imágenes base fijadas por digest", () => {
     expect(docker).toMatch(
       /\n {6}- dependency-name: python\n {8}update-types: \[version-update:semver-major, version-update:semver-minor\](\n|$)/,
     );
+    // Los tipos de Node siguen a la serie de Node fijada en Dockerfile y CI.
+    const npm = bloques.find((b) => b.startsWith("npm\n")) ?? "";
+    expect(npm).toMatch(
+      /\n {6}- dependency-name: "@types\/node"\n {8}update-types: \[version-update:semver-major\](\n|$)/,
+    );
+    // Menores y parches juntos; los mayores, cada uno en su pull request.
+    for (const bloque of [npm, bloques.find((b) => b.startsWith("uv\n"))]) {
+      expect(bloque).toMatch(
+        /\n {4}groups:\n {6}menores:\n {8}update-types: \[minor, patch\]\n/,
+      );
+    }
   });
 });
 
@@ -551,7 +566,14 @@ describe("imagen de la web: Dockerfile", () => {
     expect(leer("LICENSE")).toMatch(
       /GNU AFFERO GENERAL PUBLIC LICENSE\s+Version 3,/,
     );
-    expect(licencia).toMatch(/^AGPL-3\.0-(only|or-later)$/);
+    // La misma en las imágenes, en `package.json` y en `pyproject.toml`.
+    expect(licencia).toBe("AGPL-3.0-only");
+    expect(JSON.parse(leer("apps/web/package.json")).license).toBe(
+      "AGPL-3.0-only",
+    );
+    expect(leer("apps/api/pyproject.toml")).toMatch(
+      /^license = "AGPL-3\.0-only"$/m,
+    );
     // El mismo propietario que las imágenes de producción (GHCR, en minúsculas).
     const propietario = /^ghcr\.io\/([\w.-]+)\//.exec(
       valor(produccion.servicios.get("web")?.get("image")) ?? "",

@@ -1,6 +1,6 @@
 # Dependabot: avisa con un pull request cuando sale una versión nueva de las
-# imágenes base (etiqueta y digest) y de las acciones de la CI (SHA).
-# Las dependencias de npm y de uv aún no están aquí.
+# imágenes base (etiqueta y digest), de las acciones de la CI (SHA) y de las
+# dependencias de npm (web) y de uv (API), que solo fijan los lockfiles.
 # `cooldown`: una versión nueva espera 7 días antes de proponerse, por si se
 # retira o resulta comprometida en ese tiempo.
 
@@ -36,5 +36,33 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+
+  # Dependencias de la web. Menores y parches, juntos en un pull request; cada
+  # versión mayor, en el suyo. Los tipos de Node siguen la serie de Node.
+  - package-ecosystem: npm
+    directory: /apps/web
+    schedule:
+      interval: weekly
+    groups:
+      menores:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
+    cooldown:
+      default-days: 7
+
+  # Dependencias de la API (`uv.lock`), con el mismo criterio. Ruff va aparte:
+  # sigue en 0.x y un menor cambia reglas o formato, y bloquearía a las demás.
+  - package-ecosystem: uv
+    directory: /apps/api
+    schedule:
+      interval: weekly
+    groups:
+      menores:
+        update-types: [minor, patch]
+        exclude-patterns: [ruff]
     cooldown:
       default-days: 7
