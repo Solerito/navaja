@@ -29,7 +29,7 @@ uv sync
 uv run uvicorn navaja_api.main:app --reload
 ```
 
-Comprimir necesita Ghostscript (`gs`) instalado. En Linux, la API no arranca si el kernel no tiene Landlock, que aísla los trabajos; para probarla igualmente en una máquina así, `NAVAJA_PERMITIR_SIN_LANDLOCK=1`. Se recomienda un kernel 6.12 o posterior.
+Comprimir necesita Ghostscript (`gs`) instalado. En Linux, la API no arranca si el kernel no tiene Landlock, que aísla los trabajos, o si lo tiene con una ABI anterior a la 6: hace falta un kernel 6.12 o posterior, en x86_64 o aarch64. Para probarla igualmente en una máquina así, `NAVAJA_PERMITIR_SIN_LANDLOCK=1`. Las pruebas de la API en Linux también necesitan Landlock ABI 6 (kernel 6.12 o posterior).
 
 Con Docker (lo comprueba la CI; en local aún no se ha probado), desde `infra/`, `docker compose up --build` construye las imágenes y sirve la web en http://127.0.0.1:8080.
 

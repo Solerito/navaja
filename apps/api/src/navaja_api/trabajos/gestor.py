@@ -89,12 +89,14 @@ class GestorTrabajos:
     def comprobar_aislamiento(self) -> None:
         """En Linux, comprueba al arrancar lo que el aislamiento de los trabajos necesita.
 
-        - Sin Landlock en el kernel lanza `AislamientoNoDisponible` y la API no arranca, salvo
-          con `permitir_sin_landlock`: entonces lo avisa y sigue.
+        - Sin Landlock en el kernel, con una ABI menor que `ABI_ALCANCE` (6, la que impide
+          mandar señales al servidor) o sin filtro de seccomp para esta arquitectura, lanza
+          `AislamientoNoDisponible` y la API no arranca, salvo con `permitir_sin_landlock`:
+          entonces avisa de lo que falta (sin red con ABI < 4, sin señales con ABI < 6, sin
+          seccomp) y sigue.
         - Si la carpeta de trabajos cae dentro de una ruta que los trabajos pueden leer, no
           arranca: cada trabajo podría leer las carpetas de los demás.
-        - Registra la versión (ABI) de Landlock y avisa de lo que falta: sin red con ABI < 4 y
-          sin señales con ABI < 6; también si no hay filtro de seccomp para esta arquitectura.
+        - Registra siempre la versión (ABI) de Landlock.
 
         Mensajes fijos: ni rutas ni nada que venga de fuera.
         """
@@ -113,6 +115,11 @@ class GestorTrabajos:
                     "Para arrancar igualmente: NAVAJA_PERMITIR_SIN_LANDLOCK=1."
                 )
             registro.warning("Sin Landlock: los trabajos no están aislados entre sí.")
+        elif abi < ABI_ALCANCE and not self.config.permitir_sin_landlock:
+            raise AislamientoNoDisponible(
+                "El Landlock del kernel es anterior a la ABI 6 y los trabajos podrían mandar "
+                "señales al servidor. Para arrancar igualmente: NAVAJA_PERMITIR_SIN_LANDLOCK=1."
+            )
         else:
             if abi < ABI_RED:
                 registro.warning("Landlock sin red: los trabajos pueden abrir conexiones TCP.")
@@ -121,6 +128,11 @@ class GestorTrabajos:
                     "Landlock sin señales: los trabajos pueden mandar señales al servidor."
                 )
         if not hay_filtro_seccomp():
+            if not self.config.permitir_sin_landlock:
+                raise AislamientoNoDisponible(
+                    "No hay filtro de seccomp para esta arquitectura y los trabajos podrían abrir "
+                    "sockets. Para arrancar igualmente: NAVAJA_PERMITIR_SIN_LANDLOCK=1."
+                )
             registro.warning(
                 "Sin filtro de seccomp en esta arquitectura: los trabajos pueden abrir sockets, "
                 "vigilar la carpeta de trabajos y salir de su grupo de procesos."

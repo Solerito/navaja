@@ -290,6 +290,11 @@ def test_la_herramienta_de_ejemplo_solo_se_publica_en_local() -> None:
     assert re.search(rf'^\s+{VARIABLE_EJEMPLO}: "1"$', local, re.M)
 
 
+def test_la_imagen_no_permite_arrancar_sin_landlock() -> None:
+    # Ni en un ENV ni en ningún otro sitio: quien la quiera la pone a propósito al desplegar.
+    assert "NAVAJA_PERMITIR_SIN_LANDLOCK" not in DOCKERFILE.read_text("utf-8")
+
+
 def _runs_etapa_final() -> list[str]:
     return [arg for nombre, arg in _instrucciones_etapa_final() if nombre == "RUN"]
 

@@ -753,9 +753,9 @@ def test_api_ni_la_salida_de_gs_ni_el_contenido_llegan_a_los_registros(
         assert _seguir(cliente, id_trabajo)[-1]["estado"] == "terminado"
         cliente.get(f"/api/trabajos/{id_trabajo}/resultado")
     salida, errores = capfd.readouterr()
-    # Los registros del servidor (no los del cliente de pruebas, httpx, que lleva las URL).
+    # Los registros del servidor (no los del cliente de pruebas, httpx2, que lleva las URL).
     servidor = " | ".join(
-        r.getMessage() for r in caplog.records if not r.name.startswith(("httpx", "httpcore"))
+        r.getMessage() for r in caplog.records if not r.name.startswith(("httpx2", "httpcore2"))
     )
     for texto in (salida, errores, servidor):
         assert MARCA not in texto
