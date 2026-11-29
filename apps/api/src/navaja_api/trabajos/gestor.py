@@ -8,10 +8,13 @@ no se llene: cada subida aparta el tamaño máximo al empezar, se ajusta a lo re
 suma el resultado al terminar y lo devuelve todo al borrarse.
 
 Y no admite un trabajo que caducaría antes de terminar: la caducidad cuenta desde la subida, y
-un trabajo espera a que acaben los que tiene delante. Si lo que queda por procesar (el tiempo
-máximo de cada trabajo sin terminar y de cada subida en curso), repartido entre los trabajos
-simultáneos, más el tiempo máximo del nuevo y `MARGEN_DESCARGA_S` pasa de la caducidad, la
-subida se rechaza con `cola-llena`.
+un trabajo espera a que acaben los que tiene delante en la cola. Si lo que queda por procesar
+(el tiempo máximo de cada trabajo en cola y lo que les queda a los que se procesan), repartido
+entre los trabajos simultáneos, más el tiempo máximo del nuevo, lo que ya lleva desde la subida y
+`MARGEN_DESCARGA_S` pasa de la caducidad, se rechaza con `cola-llena`. Se mira al empezar la
+subida y otra vez al terminarla (`encolar`), ya con lo que ha tardado: la cola ordena por el
+final de la subida, así que las otras subidas en curso no cuentan (unas subidas lentas no
+bloquean a las demás herramientas), y la que acabe antes pasa delante.
 """
 
 import asyncio
@@ -64,8 +67,6 @@ class GestorTrabajos:
         self._reservas: dict[str, float] = {}
         # Bytes apartados por cada reserva o trabajo.
         self._bytes: dict[str, int] = {}
-        # Tiempo máximo del trabajo de cada reserva: cuenta en la espera de los siguientes.
-        self._tiempos_reservas: dict[str, float] = {}
         self._cola: Cola = ColaEnMemoria(
             simultaneos=config.simultaneos,
             capacidad=config.capacidad_cola,
@@ -163,7 +164,6 @@ class GestorTrabajos:
         await self._cola.detener()
         self._trabajos.clear()
         self._reservas.clear()
-        self._tiempos_reservas.clear()
         self._bytes.clear()
         vaciar_carpeta_trabajos(self.base)
 
@@ -177,10 +177,11 @@ class GestorTrabajos:
         return self.config.tiempo_maximo_s if tiempo_de_la_ficha is None else tiempo_de_la_ficha
 
     def segundos_pendientes(self) -> float:
-        """Lo que, como mucho, queda por procesar: el tiempo máximo de cada subida en curso y de
-        cada trabajo en cola, y lo que les queda a los que se están procesando."""
+        """Lo que, como mucho, queda por procesar en la cola: el tiempo máximo de cada trabajo
+        en cola y lo que les queda a los que se están procesando. Las subidas en curso no
+        cuentan: entran en la cola al terminar."""
         ahora = self._reloj()
-        pendientes = sum(self._tiempos_reservas.values())
+        pendientes = 0.0
         for trabajo in self._trabajos.values():
             if trabajo.cancelado or trabajo.estado not in ("en-cola", "procesando"):
                 continue
@@ -190,11 +191,13 @@ class GestorTrabajos:
             pendientes += tiempo
         return pendientes
 
-    def caduca_antes_de_terminar(self, tiempo_maximo_s: float) -> bool:
-        """Si un trabajo nuevo de `tiempo_maximo_s` podría caducar antes de terminar y de que
-        dé tiempo a descargarlo, esperando detrás de lo que ya hay."""
+    def caduca_antes_de_terminar(self, tiempo_maximo_s: float, transcurrido_s: float = 0) -> bool:
+        """Si un trabajo de `tiempo_maximo_s` que ya lleva `transcurrido_s` desde que empezó su
+        subida podría caducar antes de terminar y de que dé tiempo a descargarlo, esperando
+        detrás de lo que hay en la cola."""
         espera = self.segundos_pendientes() / self.config.simultaneos
-        return espera + tiempo_maximo_s + MARGEN_DESCARGA_S > self.config.caducidad_s
+        total = transcurrido_s + espera + tiempo_maximo_s + MARGEN_DESCARGA_S
+        return total > self.config.caducidad_s
 
     def reservar(
         self, limite_bytes: int, tiempo_de_la_ficha: float | None = None
@@ -203,8 +206,8 @@ class GestorTrabajos:
         `tiempo_de_la_ficha` es el tiempo máximo que pone la ficha de la herramienta, si lo pone.
 
         Lanza `ColaLlena` si no cabe en la cola o en el presupuesto, o si el trabajo podría
-        caducar antes de terminar (`caduca_antes_de_terminar`), y `OSError` si no se puede crear
-        la carpeta. Devuelve el id y la ruta de la entrada.
+        caducar antes de terminar con lo que ya hay en la cola (`caduca_antes_de_terminar`), y
+        `OSError` si no se puede crear la carpeta. Devuelve el id y la ruta de la entrada.
         """
         tiempo = self.tiempo_maximo_s(tiempo_de_la_ficha)
         if (
@@ -217,7 +220,6 @@ class GestorTrabajos:
         # Se apunta antes de crear la carpeta para que la limpieza no la tome por huérfana.
         self._reservas[id_trabajo] = self._reloj()
         self._bytes[id_trabajo] = limite_bytes
-        self._tiempos_reservas[id_trabajo] = tiempo
         try:
             (self.base / id_trabajo).mkdir(mode=0o700)
         except BaseException:
@@ -228,7 +230,6 @@ class GestorTrabajos:
     def liberar(self, id_trabajo: str) -> None:
         """Deshace una reserva: la subida ha fallado o no cabe en la cola."""
         self._reservas.pop(id_trabajo, None)
-        self._tiempos_reservas.pop(id_trabajo, None)
         if id_trabajo not in self._trabajos:
             self._bytes.pop(id_trabajo, None)
             borrar_carpeta(self.base / id_trabajo)
@@ -242,11 +243,17 @@ class GestorTrabajos:
     ) -> Trabajo:
         """Convierte la reserva en un trabajo en cola.
 
-        Lanza `ReservaCaducada` si la reserva ya no existe y `ColaLlena` si no cabe.
+        Lanza `ReservaCaducada` si la reserva ya no existe y `ColaLlena` si no cabe: en la cola o
+        en el tiempo, porque con lo que ha tardado la subida y lo que tiene delante caducaría
+        antes de terminar (`caduca_antes_de_terminar`). Con `ColaLlena`, quien llama libera la
+        reserva (`liberar`).
         """
         creado = self._reservas.get(id_trabajo)
         if creado is None:
             raise ReservaCaducada
+        tiempo = self.tiempo_maximo_s(herramienta.ficha.limites.tiempo_maximo_s)
+        if self.caduca_antes_de_terminar(tiempo, self._reloj() - creado):
+            raise ColaLlena
         carpeta = self.base / id_trabajo
         trabajo = Trabajo(
             id=id_trabajo,
@@ -266,7 +273,6 @@ class GestorTrabajos:
         )
         # La reserva deja su hueco a la cola justo antes de ocuparlo el trabajo.
         del self._reservas[id_trabajo]
-        self._tiempos_reservas.pop(id_trabajo, None)
         try:
             self._cola.encolar(trabajo)
         except BaseException:

@@ -533,6 +533,9 @@ def test_por_la_cola_con_imagenes_da_un_zip(tmp_path: Path) -> None:
     assert trabajo.estado == "terminado", trabajo.codigo
     assert isinstance(trabajo.resultado, Resultado)
     assert trabajo.resultado.nombre_sugerido == "documento.zip"
+    # Nada más en la carpeta: ni la telemetría de onnxruntime ni nada de otra biblioteca.
+    assert _archivos(tmp_path / "trabajo") == {"entrada.pdf", "documento.zip"}
+    assert [p.name for p in (tmp_path / "trabajo").iterdir() if p.is_dir()] == []
     assert trabajo.resultado.aviso is None
     contenido = _zip(trabajo.resultado.ruta)
     assert set(contenido) == {
@@ -718,11 +721,12 @@ def test_la_limpieza_neutraliza_el_marcado_del_pdf(cadena: str) -> None:
 
 
 def test_la_limpieza_respeta_el_markdown_que_genera_pymupdf4llm() -> None:
+    barra = rapido._BARRA_EN_CELDA
     generado = (
         "# **Título**\n\n## Sección\n\n- Primer punto\n\n**negrita** _cursiva_ ~~tachado~~\n\n"
-        "|Mes|Nota￿extra|\n|---|---|\n|Enero|uno<br>dos|\n\n"
+        f"|Mes|Nota{barra}extra|\n|---|---|\n|Enero|uno<br>dos|\n\n"
         "x<sup>2</sup> <u>sub</u> <mark>marca</mark>\n\n> Nota al pie\n\n"
-        "<!-- Start of picture text -->\ntexto<br><!-- End of picture text -->\n\n"
+        "<!-- Start of picture text -->\nuna<br>texto<br><!-- End of picture text -->\n\n"
         "![](imagenes/imagen-001.png)\n"
     )
     texto = rapido._limpiar_markdown(generado, {"imagenes/imagen-001.png"}).decode("utf-8")
@@ -736,12 +740,124 @@ def test_la_limpieza_respeta_el_markdown_que_genera_pymupdf4llm() -> None:
         "|Enero|uno<br>dos|",
         "x<sup>2</sup> <u>sub</u> <mark>marca</mark>",
         "> Nota al pie",
+        "una<br>texto",
         "![](imagenes/imagen-001.png)",
     ):
         assert esperado in texto.splitlines(), (esperado, texto)
     assert "<!--" not in texto
-    assert "texto<br>" in texto
+    assert "picture text" not in texto
     _sin_marcado_activo(texto, frozenset({"![](imagenes/imagen-001.png)"}))
+
+
+@pytest.mark.parametrize(
+    "linea",
+    [
+        "texto <!-- End of picture text -->",
+        "<!-- Start of picture text -->texto",
+        "a<br><!-- END OF PICTURE TEXT --> b",
+    ],
+)
+def test_las_marcas_de_texto_en_imagen_se_quitan_en_cualquier_sitio(linea: str) -> None:
+    texto = rapido._limpiar_markdown(linea).decode("utf-8")
+    assert "picture text" not in texto.lower()
+    assert "&lt;" not in texto
+
+
+# --- Código ---------------------------------------------------------------------------------------
+
+
+def _bloque(*lineas: str) -> str:
+    return "\n".join([rapido._BLOQUE, *lineas, rapido._FIN_BLOQUE])
+
+
+def _en_linea(contenido: str) -> str:
+    return f"{rapido._CODIGO}{contenido}{rapido._FIN_CODIGO}"
+
+
+@pytest.mark.parametrize(
+    "linea",
+    [
+        "```dataviewjs",
+        "   ```dataview",
+        "~~~dataviewjs",
+        "  ~~~",
+        "`$= dv.pages().length`",
+        "`= this.file.name`",
+        "texto con `código` falso",
+    ],
+)
+def test_los_acentos_y_las_vallas_del_pdf_no_quedan_activos(linea: str) -> None:
+    texto = rapido._limpiar_markdown(f"{linea}\ncontenido\n```").decode("utf-8")
+    for salida in texto.splitlines():
+        # Ningún acento sin escapar y ninguna línea que abra un bloque.
+        for acento in re.finditer("`", salida):
+            antes = salida[: acento.start()]
+            assert (len(antes) - len(antes.rstrip("\\"))) % 2 == 1, salida
+        assert not re.match(r" {0,3}(```|~~~)", salida), salida
+
+
+def test_un_bloque_de_codigo_sale_tal_cual_entre_vallas_que_no_se_pueden_cerrar() -> None:
+    contenido = ["if a < b and c[0]:", "    print('<script>')", "````", "fin \\ de"]
+    texto = rapido._limpiar_markdown(f"Antes\n\n{_bloque(*contenido)}\n\nDespués").decode("utf-8")
+    lineas = texto.splitlines()
+    inicio = lineas.index("`````")
+    assert lineas[inicio + 1 : inicio + 1 + len(contenido)] == contenido
+    assert lineas[inicio + 1 + len(contenido)] == "`````"
+    assert lineas[0] == "Antes" and lineas[-1] == "Después"
+
+
+def test_un_bloque_conserva_sus_lineas_en_blanco() -> None:
+    texto = rapido._limpiar_markdown(_bloque("a", "", "", "", "b")).decode("utf-8")
+    assert texto == "```\na\n\n\n\nb\n```\n"
+
+
+def test_el_codigo_en_linea_sale_tal_cual_con_delimitadores_mas_largos() -> None:
+    texto = rapido._limpiar_markdown(
+        f"Usa {_en_linea('a < b[0]')} y {_en_linea('x `y` z')} o {_en_linea('`')}."
+    ).decode("utf-8")
+    assert texto == "Usa `a < b[0]` y ``x `y` z`` o `` ` ``.\n"
+
+
+@pytest.mark.parametrize("consulta", ["= this.file.name", "$= dv.pages().length", "  $=x"])
+def test_una_consulta_de_dataview_en_codigo_en_linea_sale_como_texto(consulta: str) -> None:
+    texto = rapido._limpiar_markdown(f"Antes {_en_linea(consulta)} después").decode("utf-8")
+    assert "`" not in texto.replace("\\`", "")
+    assert consulta.strip() in texto
+
+
+def test_las_marcas_que_vienen_del_pdf_se_quitan(tmp_path: Path) -> None:
+    """Un PDF que produce los no-caracteres de las marcas (por su tabla ToUnicode) no puede
+    abrir un bloque ni un código en línea: se quitan de su texto antes de generar."""
+    documento = pymupdf.open()
+    hoja = documento.new_page()
+    hoja.insert_htmlbox(pymupdf.Rect(50, 50, 545, 300), f"<p>{CONTENIDO}</p>")
+    marcas = "".join(rapido._MARCAS)
+    hoja.insert_text((60, 400), f"x{marcas}<script>y", fontsize=11)
+    texto = _convertir(tmp_path, documento.tobytes()).ruta.read_text(encoding="utf-8")
+    assert not any(marca in texto for marca in rapido._MARCAS)
+    assert "<script>" not in texto
+
+
+def test_el_texto_monoespaciado_sale_como_codigo_sin_escapar(tmp_path: Path) -> None:
+    documento = pymupdf.open()
+    hoja = documento.new_page()
+    hoja.insert_htmlbox(
+        pymupdf.Rect(50, 50, 545, 500),
+        f"<h1>Código</h1><p>{CONTENIDO}: usa <code>a &lt; b[0]</code> en la llamada.</p>"
+        "<pre>if a &lt; b:\n    c[0] = 1</pre>",
+    )
+    texto = _convertir(tmp_path, documento.tobytes()).ruta.read_text(encoding="utf-8")
+    assert CONTENIDO in texto
+    assert "&lt;" not in texto
+    assert "\\[" not in texto
+    _sin_marcado_activo_fuera_de_codigo(texto)
+
+
+def _sin_marcado_activo_fuera_de_codigo(texto: str) -> None:
+    """Fuera de los bloques y del código en línea, ningún `<` ni `[` activo."""
+    sin_bloques = re.sub(r"(?ms)^(`{3,})\n.*?^\1$", "", texto)
+    sin_codigo = re.sub(r"(`+).+?\1", "", sin_bloques)
+    _sin_marcado_activo(sin_codigo)
 
 
 def test_una_linea_de_imagen_que_no_es_nuestra_se_neutraliza() -> None:
@@ -812,3 +928,108 @@ def test_con_el_tope_lleno_solo_se_pinta_lo_que_parece_repetido(
     assert resultado.aviso is None
     assert len(llamadas) == 3
     assert _zip(resultado.ruta)["documento.md"].count(b"![](imagenes/imagen-001.png)") == 3
+
+
+# --- Telemetría y carpeta propia de la conversión -------------------------------------------------
+
+
+def test_la_telemetria_de_onnxruntime_queda_apagada() -> None:
+    rapido._cargar_motor()
+    assert os.environ["ORT_DISABLE_TELEMETRY"] == "1"
+
+
+def test_la_carpeta_del_motor_se_borra_y_todo_vuelve_a_su_sitio(tmp_path: Path) -> None:
+    directorio = os.getcwd()
+    home = os.environ.get("HOME")
+    with rapido._carpeta_del_motor(tmp_path):
+        propia = tmp_path / rapido.CARPETA_MOTOR
+        assert Path(os.getcwd()).resolve() == propia.resolve()
+        assert os.environ["HOME"] == os.environ["XDG_CACHE_HOME"] == str(propia)
+        # Lo que escribiría una biblioteca en el HOME o en el directorio actual.
+        (propia / "Microsoft" / "DeveloperTools").mkdir(parents=True)
+        Path(".ses").write_bytes(b"sesion")
+    assert os.getcwd() == directorio
+    assert os.environ.get("HOME") == home
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_la_conversion_no_deja_nada_mas_que_el_resultado(tmp_path: Path) -> None:
+    directorio = os.getcwd()
+    resultado = _convertir(tmp_path, pdf_con_imagenes())
+    assert {p.name for p in tmp_path.iterdir()} == {"entrada.pdf", resultado.ruta.name}
+    assert os.getcwd() == directorio
+
+
+def test_la_clave_de_una_zona_no_descomprime_las_imagenes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`get_image_info` con `hashes` o `xrefs` crea un `Pixmap(doc, xref)` por imagen, a
+    resolución completa: la clave no puede usarlo."""
+    original = pymupdf.Pixmap.__init__
+
+    def sin_descomprimir(self: object, *argumentos: object, **opciones: object) -> None:
+        if argumentos and isinstance(argumentos[0], pymupdf.Document):
+            raise AssertionError("Se ha descomprimido una imagen del PDF")
+        original(self, *argumentos, **opciones)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(pymupdf.Pixmap, "__init__", sin_descomprimir)
+    monkeypatch.setattr(rapido, "MAXIMO_IMAGENES", 1)
+    resultado = _convertir(tmp_path, pdf_con_imagenes(3, distintas=False))
+    assert resultado.nombre_sugerido == "documento.zip"
+    assert resultado.aviso is None
+
+
+def test_la_clave_va_con_las_dimensiones_de_las_imagenes_de_la_zona() -> None:
+    zona = pymupdf.Rect(0, 0, 100, 50)
+    dentro = {"bbox": (10, 10, 20, 20), "width": 300, "height": 200, "colorspace": 3, "bpc": 8}
+    fuera = {"bbox": (500, 500, 600, 600), "width": 1, "height": 1, "colorspace": 1, "bpc": 1}
+    assert rapido._clave_de_zona(zona, [dentro, fuera]) == (100, 50, ((300, 200, 3, 8),))
+    assert rapido._clave_de_zona(zona, [fuera]) is None
+
+
+@pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="Solo en POSIX")
+def test_la_alarma_desarmada_aunque_suene_al_desarmar() -> None:
+    """Si la señal llega justo al desarmar, se reintenta: no queda armada ni sale la
+    excepción."""
+    anterior = signal.getsignal(signal.SIGALRM)
+    alarma = rapido._Alarma()
+    alarma.armar(30)
+    setitimer = signal.setitimer
+    llamadas: list[int] = []
+
+    def setitimer_que_suena(*argumentos: float) -> object:
+        if not llamadas:
+            llamadas.append(1)
+            raise rapido._TiempoAgotado
+        return setitimer(*argumentos)  # type: ignore[arg-type]
+
+    signal.setitimer = setitimer_que_suena  # type: ignore[assignment]
+    try:
+        alarma.desarmar()
+    finally:
+        signal.setitimer = setitimer  # type: ignore[assignment]
+    assert llamadas == [1]
+    assert signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
+    assert signal.getsignal(signal.SIGALRM) == anterior
+
+
+def test_si_suena_al_salir_de_la_conversion_no_queda_nada(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La alarma suena justo al desarmarse, después de dejar el resultado: sale
+    `tiempo-agotado`, no se escapa la excepción y no queda nada escrito."""
+    desarmar = rapido._Alarma.desarmar
+    sonadas: list[int] = []
+
+    def desarmar_tras_sonar(self: rapido._Alarma) -> None:
+        if not sonadas:
+            sonadas.append(1)
+            try:
+                raise rapido._TiempoAgotado
+            finally:
+                desarmar(self)
+        desarmar(self)
+
+    monkeypatch.setattr(rapido._Alarma, "desarmar", desarmar_tras_sonar)
+    assert _error(tmp_path, pdf_solo_texto()).codigo == "tiempo-agotado"
+    assert _archivos(tmp_path) == {"entrada.pdf"}

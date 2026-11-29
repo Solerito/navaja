@@ -247,7 +247,8 @@ def test_el_tiempo_maximo_de_la_ficha_es_opcional() -> None:
 def test_el_tiempo_de_cada_herramienta_cabe_en_la_caducidad(herramienta: Herramienta[Any]) -> None:
     """Un trabajo de la herramienta, con la cola vacía, termina y deja tiempo para descargarlo
     antes de caducar: si no, `GestorTrabajos.reservar` lo rechazaría siempre con `cola-llena`.
-    La espera detrás de otros trabajos la mira `reservar` con cada subida."""
+    La espera detrás de otros trabajos (y lo que tarda la subida) la miran `reservar` y `encolar`
+    con cada trabajo."""
     tiempo = herramienta.ficha.limites.tiempo_maximo_s
     if tiempo is not None:
         assert tiempo + MARGEN_DESCARGA_S <= CADUCIDAD_S_POR_DEFECTO

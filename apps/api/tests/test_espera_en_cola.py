@@ -1,9 +1,10 @@
 """La cola no admite un trabajo que caducaría antes de terminar.
 
-La caducidad cuenta desde la subida y un trabajo espera a los que tiene delante: si lo que
-queda por procesar, repartido entre los simultáneos, más su tiempo máximo y el margen para
-descargar pasa de la caducidad, la subida se rechaza con `cola-llena`. La cola no se inicia: los
-trabajos se quedan en cola y la prueba controla el reloj.
+La caducidad cuenta desde la subida y un trabajo espera a los que tiene delante en la cola: si
+lo que queda por procesar, repartido entre los simultáneos, más su tiempo máximo, lo que lleva
+desde la subida y el margen para descargar pasa de la caducidad, se rechaza con `cola-llena`, al
+empezar la subida o al terminarla. Las otras subidas en curso no cuentan. La cola no se inicia:
+los trabajos se quedan en cola y la prueba controla el reloj.
 """
 
 from pathlib import Path
@@ -74,20 +75,60 @@ def test_sin_tiempo_en_la_ficha_cuenta_el_del_servidor(tmp_path: Path) -> None:
     for _ in range(5):
         _encolar(gestor, None)
     assert gestor.segundos_pendientes() == 5 * 120
-    # 600 + 120 + 60 = 780: cabe; con otro más, 900.
+    # 600 + 120 + 60 = 780: cabe; con otro más en la cola, 900.
     gestor.reservar(LIMITE)
+    _encolar(gestor, None)
     with pytest.raises(ColaLlena):
         gestor.reservar(LIMITE)
 
 
-def test_las_subidas_en_curso_cuentan_y_al_liberarse_dejan_su_tiempo(tmp_path: Path) -> None:
+def test_unas_subidas_lentas_no_bloquean_a_las_demas(tmp_path: Path) -> None:
+    """Las subidas en curso no cuentan: tres subidas lentas a `pdf-a-markdown` no dejan sin
+    sitio a `comprimir`."""
     gestor = _gestor(tmp_path, _Reloj())
-    reservas = [gestor.reservar(LIMITE, 240)[0] for _ in range(3)]
-    with pytest.raises(ColaLlena):
+    for _ in range(5):
         gestor.reservar(LIMITE, 240)
-    gestor.liberar(reservas[0])
-    assert gestor.segundos_pendientes() == 480
+    assert gestor.segundos_pendientes() == 0
+    gestor.reservar(LIMITE)
     gestor.reservar(LIMITE, 240)
+
+
+def test_al_terminar_la_subida_se_vuelve_a_mirar_con_lo_que_tenga_delante(
+    tmp_path: Path,
+) -> None:
+    """Las reservas entran en la cola al terminar su subida: la cuarta de 240 s ya no cabe y
+    su reserva se puede liberar entera."""
+    gestor = _gestor(tmp_path, _Reloj())
+    reservas = [gestor.reservar(LIMITE, 240) for _ in range(4)]
+    for id_trabajo, entrada in reservas[:3]:
+        entrada.write_bytes(b"%PDF-1.4\n")
+        gestor.encolar(id_trabajo, pdf_a_markdown, 9, {})
+    id_cuarto, entrada_cuarto = reservas[3]
+    entrada_cuarto.write_bytes(b"%PDF-1.4\n")
+    with pytest.raises(ColaLlena):
+        gestor.encolar(id_cuarto, pdf_a_markdown, 9, {})
+    # Como hace la ruta con `ColaLlena`: se libera todo.
+    gestor.liberar(id_cuarto)
+    assert not entrada_cuarto.parent.exists()
+    assert gestor.bytes_apartados == 3 * 9
+    assert gestor.segundos_pendientes() == 720
+
+
+def test_al_terminar_la_subida_cuenta_lo_que_ha_tardado(tmp_path: Path) -> None:
+    """Con la cola vacía, una subida que ha tardado 600 s ya no tiene tiempo: 600 + 240 + 60
+    pasa de 870."""
+    reloj = _Reloj()
+    gestor = _gestor(tmp_path, reloj)
+    id_trabajo, entrada = gestor.reservar(LIMITE, 240)
+    entrada.write_bytes(b"%PDF-1.4\n")
+    reloj.ahora += 600
+    with pytest.raises(ColaLlena):
+        gestor.encolar(id_trabajo, pdf_a_markdown, 9, {})
+    # Con 500 s sí: 500 + 240 + 60 = 800.
+    otro, entrada_otro = gestor.reservar(LIMITE, 240)
+    entrada_otro.write_bytes(b"%PDF-1.4\n")
+    reloj.ahora += 500
+    gestor.encolar(otro, pdf_a_markdown, 9, {})
 
 
 def test_la_espera_se_reparte_entre_los_simultaneos(tmp_path: Path) -> None:
@@ -148,3 +189,30 @@ def test_por_la_api_un_trabajo_que_caducaria_en_cola_da_cola_llena(
             "/api/trabajos?herramienta=ejemplo-servidor", content=datos, headers=cabeceras
         )
         assert otro.status_code == 503
+
+
+def test_por_la_api_si_al_terminar_la_subida_ya_no_cabe_da_cola_llena_y_no_deja_nada(
+    tmp_path: Path, pdf_de_prueba: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    datos = pdf_de_prueba().read_bytes()  # type: ignore[attr-defined]
+    base = tmp_path / "base"
+    llamadas: list[float] = []
+
+    def cabe_solo_al_empezar(
+        _gestor: GestorTrabajos, _tiempo: float, transcurrido_s: float = 0
+    ) -> bool:
+        llamadas.append(transcurrido_s)
+        return len(llamadas) > 1
+
+    monkeypatch.setattr(GestorTrabajos, "caduca_antes_de_terminar", cabe_solo_al_empezar)
+    with TestClient(crear_app(Config(carpeta_trabajos=base))) as cliente:
+        respuesta = cliente.post(
+            "/api/trabajos?herramienta=pdf-a-markdown",
+            content=datos,
+            headers={"Content-Type": "application/pdf"},
+        )
+        gestor: GestorTrabajos = cliente.app.state.trabajos  # type: ignore[attr-defined]
+        assert (respuesta.status_code, respuesta.json()) == (503, {"codigo": "cola-llena"})
+        assert len(llamadas) == 2
+        assert gestor.bytes_apartados == 0
+        assert [p for p in base.iterdir() if p.is_dir()] == []

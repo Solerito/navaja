@@ -14,6 +14,15 @@ importarse, solo carga la biblioteca estándar. Antes de importar se ponen a 1 l
 OpenMP y OpenBLAS (numpy), y onnxruntime crea sus sesiones con un solo hilo: así no arranca
 ningún hilo de más, ni reserva su pila y su memoria (cuentan para `RLIMIT_AS`).
 
+Telemetría de onnxruntime: en Linux, onnxruntime 1.32 trae la de Microsoft (1DS). Al crear su
+entorno guarda un identificador del equipo en `$HOME/Microsoft/DeveloperTools/.onnxruntime`, una
+base de datos de eventos y un archivo de sesión (`.ses`), e intentaría subirlos por HTTPS (en el
+trabajo no puede: no tiene sockets). Los eventos son de onnxruntime (versión, equipo, sesiones
+del modelo), no del PDF, pero no deben existir: se apaga con `ORT_DISABLE_TELEMETRY=1` antes de
+importarlo y con `disable_telemetry_events()`. Además, la conversión corre con el `HOME`, las
+carpetas XDG y el directorio actual en una carpeta propia dentro de la del trabajo
+(`CARPETA_MOTOR`), que se borra al terminar: si alguna biblioteca escribe algo, no queda.
+
 El PDF ya ha pasado la validación común con pikepdf (cifrado, dañado, páginas). MuPDF lo vuelve
 a abrir aquí, con sus avisos y errores apagados (llevan trozos del contenido), y se vuelven a
 mirar el cifrado y las páginas, porque MuPDF repara a su manera y podría ver otra cosa.
@@ -32,21 +41,31 @@ como cabecera texto que no lo es (una línea suelta, el remitente de una carta),
 contenido es peor que repetir una cabecera.
 
 Marcado: el texto del PDF no puede salir como Markdown o HTML activo (una imagen remota, un
-`<script>`, un enlace `javascript:` o de Obsidian). Se escapan las barras invertidas, todos los
-`[` (sin ellos no hay enlaces, imágenes ni enlaces de Obsidian) y todos los `<` (sin ellos no hay
-HTML ni enlaces automáticos), salvo las etiquetas sin atributos que genera PyMuPDF4LLM (`<br>`,
-`<sup>`, `<u>`, `<mark>`) y las líneas de imagen que genera esta herramienta. Los `>` se dejan:
-sin `<` no cierran nada, y PyMuPDF4LLM los usa para las notas al pie. Una `|` dentro de una celda
-de tabla va escapada.
+`<script>`, un enlace `javascript:` o de Obsidian, un bloque `dataviewjs` o un `$=` de Dataview).
+Fuera del código se escapan las barras invertidas, todos los `[` (sin ellos no hay enlaces,
+imágenes ni enlaces de Obsidian), todos los acentos graves (sin ellos no hay código ni vallas) y
+todos los `<` (sin ellos no hay HTML ni enlaces automáticos), salvo las etiquetas sin atributos
+que genera PyMuPDF4LLM (`<br>`, `<sup>`, `<u>`, `<mark>`), y una línea que empieza por `~~~` lleva
+`\\` delante. Los `>` se dejan: sin `<` no cierran nada, y PyMuPDF4LLM los usa para las notas al
+pie. Solo quedan activos lo que genera la herramienta, marcado en origen con no-caracteres de
+Unicode (`_MARCAS`) que antes se quitan de todo el texto del PDF:
+
+- las líneas de imagen `![](imagenes/imagen-NNN.png)`, con rutas que están en el `.zip`;
+- las `|` que separan las celdas de una tabla (las de dentro de una celda van escapadas);
+- los bloques de código (texto monoespaciado): su contenido va tal cual, entre vallas de acentos
+  graves más largas que cualquier serie de acentos de dentro, y sin lenguaje (Dataview solo
+  ejecuta los bloques `dataview` y `dataviewjs`);
+- el código en línea: igual, entre delimitadores más largos que lo de dentro. Si empieza por
+  `=` o `$=` (una consulta de Dataview), sale como texto normal, escapado.
 
 Imágenes: el modelo marca las zonas de imagen (fotos, gráficos, fórmulas) y aquí se pinta cada
 una a 150 ppp como mucho, con nombres fijos (`imagenes/imagen-001.png`...), nunca sacados del
 PDF. Se saltan las diminutas y las de un solo color; las repetidas (un logotipo en cada página)
 se guardan una vez. Con topes de número, de píxeles por imagen y de bytes entre todas. Con los
-topes llenos ya no se pinta ninguna, salvo las que parecen repetidas de una guardada (las mismas
-imágenes del PDF y el mismo tamaño), que se pintan para confirmarlo. Lo que no cabe (o no se
-puede pintar, por ejemplo una imagen enorme que no cabe en la memoria del trabajo) se deja fuera
-y el resultado lleva el aviso `imagenes-omitidas`.
+topes llenos ya no se pinta ninguna, salvo las que parecen repetidas de una guardada (imágenes del
+PDF de las mismas dimensiones y la misma zona), que se pintan para confirmarlo. Lo que no cabe (o
+no se puede pintar, por ejemplo una imagen enorme que no cabe en la memoria del trabajo) se deja
+fuera y el resultado lleva el aviso `imagenes-omitidas`.
 
 Tiempo: el trabajo para antes de que lo mate el servidor (`MARGEN_TIEMPO_S`), borra lo escrito
 a medias y responde `tiempo-agotado`. En POSIX, con una alarma (`SIGALRM`), que corta también a
@@ -60,6 +79,7 @@ import hashlib
 import math
 import os
 import re
+import shutil
 import signal
 import threading
 import time
@@ -81,6 +101,9 @@ NOMBRE_MD = "documento.md"
 NOMBRE_ZIP = "documento.zip"
 NOMBRE_PARCIAL = "documento.parcial"
 CARPETA_IMAGENES = "imagenes"
+CARPETA_MOTOR = ".motor"
+"""`HOME`, carpetas XDG y directorio actual de la conversión, dentro de la del trabajo. Se borra
+al terminar, con lo que hayan escrito las bibliotecas."""
 
 # El trabajo para este margen antes de que se acabe su tiempo (o a la mitad, si queda poco),
 # para borrar lo escrito y responder `tiempo-agotado` él mismo.
@@ -107,6 +130,11 @@ del trabajo."""
 
 # Clases del modelo que se guardan como imagen (como hace PyMuPDF4LLM).
 _CLASES_DE_IMAGEN = frozenset({"picture", "formula"})
+# Clases que `to_markdown` no escribe con `text_to_md` (el único sitio donde salen bloques de
+# código); el resto, sí.
+_CLASES_SIN_BLOQUES = frozenset(
+    {"picture", "formula", "table", "title", "section-header", "list-item", "footnote"}
+)
 # Fecha fija dentro del `.zip`: la hora del servidor no dice nada a nadie.
 _FECHA_ZIP = (1980, 1, 1, 0, 0, 0)
 # Variables que leen OpenMP, OpenBLAS (el de numpy) y compañía al cargarse.
@@ -117,18 +145,50 @@ _VARIABLES_DE_HILOS = (
     "NUMEXPR_NUM_THREADS",
     "VECLIB_MAXIMUM_THREADS",
 )
-_LINEAS_EN_BLANCO = re.compile(r"\n{3,}")
+# Variables que apuntan a la carpeta propia de la conversión (`CARPETA_MOTOR`).
+_VARIABLES_DEL_MOTOR = (
+    "HOME",
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+)
+_LINEA_EN_BLANCO = re.compile(r"\s*")
 # Cabeceras y pies de página.
 _CLASES_DE_CABECERA = frozenset({"page-header", "page-footer"})
 _CIFRAS = re.compile(r"\d+")
 _ESPACIOS = re.compile(r"\s+")
-# Marca de una `|` dentro de una celda de tabla, que la limpieza cambia por `\|`. Es un
-# no-carácter de Unicode: no sale del texto de un PDF.
-_BARRA_EN_CELDA = "￿"
+
+# Marcas de lo que genera la herramienta, que la limpieza deja activo. Son no-caracteres de
+# Unicode (U+FDD0 a U+FDD3 y U+FFFF): no son letras, pero un PDF los puede producir (su tabla
+# ToUnicode puede asignar cualquier código a un glifo). Por eso se quitan de todo el texto del
+# PDF antes de generar el Markdown (`_quitar_marcas`): así cualquier marca que llegue a la
+# limpieza la ha puesto la herramienta. Un PDF que los use pierde esos caracteres, que no se
+# verían de todas formas.
+_BARRA_EN_CELDA = chr(0xFFFF)
+"""Una `|` dentro de una celda de tabla: la limpieza la escribe como `\\|`."""
+_BLOQUE = chr(0xFDD0)
+"""Línea que abre un bloque de código."""
+_FIN_BLOQUE = chr(0xFDD1)
+"""Línea que cierra un bloque de código."""
+_CODIGO = chr(0xFDD2)
+"""Empieza el código en línea."""
+_FIN_CODIGO = chr(0xFDD3)
+"""Termina el código en línea."""
+_MARCAS = (_BARRA_EN_CELDA, _BLOQUE, _FIN_BLOQUE, _CODIGO, _FIN_CODIGO)
+_CODIGO_EN_LINEA = re.compile(f"{_CODIGO}([^{_CODIGO}{_FIN_CODIGO}]*){_FIN_CODIGO}")
+_SERIE_DE_ACENTOS = re.compile(r"`+")
 # Las únicas etiquetas que se dejan: las que genera PyMuPDF4LLM, sin atributos.
 _ETIQUETA_PERMITIDA = re.compile(r"<(?:br|/?sup|/?u|/?mark)>")
-# Marcas de PyMuPDF4LLM alrededor del texto de una imagen: comentarios HTML, fuera.
-_MARCAS_DE_TEXTO_EN_IMAGEN = ("<!-- Start of picture text -->", "<!-- End of picture text -->")
+# Marcas de PyMuPDF4LLM alrededor del texto de una imagen (comentarios HTML) y el `<br>` que
+# va delante: fuera, estén donde estén en la línea.
+_MARCAS_DE_TEXTO_EN_IMAGEN = re.compile(
+    r"(?:<br>)?<!-- (?:Start|End) of picture text -->", re.IGNORECASE
+)
+# Una línea que, con hasta 3 espacios delante, abriría un bloque de código con tildes.
+_VALLA_DE_TILDES = re.compile(r"( {0,3})(~~~)")
+# Prefijos de las consultas en línea de Dataview (`= ...` y `$= ...`).
+_PREFIJOS_DATAVIEW = ("=", "$=")
 
 
 class _TiempoAgotado(BaseException):
@@ -162,43 +222,95 @@ def _silencio() -> Iterator[None]:
         yield
 
 
+@contextlib.contextmanager
+def _carpeta_del_motor(carpeta: Path) -> Iterator[None]:
+    """Mientras dura, `HOME`, las carpetas XDG y el directorio actual son `CARPETA_MOTOR`
+    dentro de `carpeta`; al salir se restauran y la carpeta se borra con lo que tenga."""
+    propia = carpeta / CARPETA_MOTOR
+    propia.mkdir(mode=0o700, exist_ok=True)
+    anteriores = {nombre: os.environ.get(nombre) for nombre in _VARIABLES_DEL_MOTOR}
+    directorio = os.getcwd()
+    try:
+        for nombre in _VARIABLES_DEL_MOTOR:
+            os.environ[nombre] = str(propia)
+        os.chdir(propia)
+        yield
+    finally:
+        os.chdir(directorio)
+        for nombre, valor in anteriores.items():
+            if valor is None:
+                os.environ.pop(nombre, None)
+            else:
+                os.environ[nombre] = valor
+        shutil.rmtree(propia, ignore_errors=True)
+
+
 def _plazo_s() -> float:
     """Segundos que tiene la conversión: lo que le queda al trabajo menos el margen (o la
     mitad, si queda poco)."""
     return plazo_con_margen(MARGEN_TIEMPO_S)
 
 
-@contextlib.contextmanager
-def _alarma(segundos: float) -> Iterator[None]:
-    """Lanza `_TiempoAgotado` al pasar `segundos`, aunque la conversión esté a medias.
+def _al_sonar(_senal: int, _marco: object) -> None:
+    raise _TiempoAgotado
+
+
+class _Alarma:
+    """Lanza `_TiempoAgotado` al pasar el plazo, aunque la conversión esté a medias.
 
     Solo en POSIX y en el hilo principal (donde Python atiende las señales): el proceso del
     trabajo ejecuta ahí la herramienta. En otro caso no hace nada y valen las comprobaciones
     del reloj entre imágenes. Python atiende la señal entre instrucciones: una llamada larga a
     MuPDF o a onnxruntime (una página) termina antes."""
-    if (
-        not hasattr(signal, "setitimer")
-        or threading.current_thread() is not threading.main_thread()
-    ):
-        yield
-        return
 
-    def al_sonar(_senal: int, _marco: object) -> None:
-        raise _TiempoAgotado
+    def __init__(self) -> None:
+        self._anterior: Any = None
+        self._armada = False
 
-    anterior = signal.signal(signal.SIGALRM, al_sonar)
-    try:
+    def armar(self, segundos: float) -> None:
+        if (
+            not hasattr(signal, "setitimer")
+            or threading.current_thread() is not threading.main_thread()
+        ):
+            return
+        self._anterior = signal.signal(signal.SIGALRM, _al_sonar)
+        self._armada = True
         # Vuelve a sonar cada segundo: si una biblioteca se tragara la primera, no las demás.
         signal.setitimer(signal.ITIMER_REAL, segundos, 1.0)
+
+    def desarmar(self) -> None:
+        """Para el temporizador y deja el manejador de antes. Si suena justo ahora (antes de
+        pararlo, o una señal ya pendiente), lo vuelve a intentar: nunca queda armada ni sale
+        de aquí un `_TiempoAgotado`."""
+        while self._armada:
+            try:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, self._anterior)
+                self._armada = False
+            except _TiempoAgotado:
+                continue
+
+
+@contextlib.contextmanager
+def _alarma(segundos: float) -> Iterator[None]:
+    """`_Alarma` armada mientras dura el bloque."""
+    alarma = _Alarma()
+    alarma.armar(segundos)
+    try:
         yield
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, anterior)
+        alarma.desarmar()
 
 
 def _comprobar_reloj(fin: float) -> None:
     if time.monotonic() >= fin:
         raise _TiempoAgotado
+
+
+def _quitar_marcas(texto: str) -> str:
+    for marca in _MARCAS:
+        texto = texto.replace(marca, "")
+    return texto
 
 
 def _sesiones_de_un_hilo(ort: ModuleType) -> None:
@@ -239,9 +351,10 @@ def _sesiones_de_un_hilo(ort: ModuleType) -> None:
 def _barras_escapadas_en_tablas(utils: ModuleType) -> None:
     """Hace que una `|` dentro de una celda no parta la fila de la tabla.
 
-    PyMuPDF4LLM escribe cada celda tal cual entre `|` (`utils.table_to_markdown`). Se cambia
-    por una función que marca las barras de las celdas con `_BARRA_EN_CELDA`, y la limpieza las
-    escribe como `\\|`. Solo afecta a este proceso."""
+    PyMuPDF4LLM escribe cada celda tal cual entre `|` (`utils.table_to_markdown`), durante el
+    análisis. Se cambia por una función que quita las marcas del texto de las celdas y marca sus
+    barras con `_BARRA_EN_CELDA`; la limpieza las escribe como `\\|`. Solo afecta a este
+    proceso."""
     original = utils.table_to_markdown
     if getattr(original, "_navaja_barras", False):
         return
@@ -249,13 +362,31 @@ def _barras_escapadas_en_tablas(utils: ModuleType) -> None:
     def tabla_con_barras_marcadas(celdas: list[list[str | None]]) -> str:
         return original(
             [
-                [None if celda is None else celda.replace("|", _BARRA_EN_CELDA) for celda in fila]
+                [
+                    None if celda is None else _quitar_marcas(celda).replace("|", _BARRA_EN_CELDA)
+                    for celda in fila
+                ]
                 for fila in celdas
             ]
         )
 
     tabla_con_barras_marcadas._navaja_barras = True  # type: ignore[attr-defined]
     utils.table_to_markdown = tabla_con_barras_marcadas
+
+
+def _bloques_de_codigo_marcados(document_layout: ModuleType) -> None:
+    """Hace que un bloque de código salga entre las líneas `_BLOQUE` y `_FIN_BLOQUE`, con su
+    contenido tal cual; la limpieza pone las vallas. Solo afecta a este proceso."""
+    original = document_layout.code_block_to_md
+    if getattr(original, "_navaja_bloques", False):
+        return
+
+    def bloque_marcado(textlines: list[dict[str, Any]]) -> str:
+        lineas = document_layout.code_block_lines(textlines)
+        return "".join([f"{_BLOQUE}\n", *(f"{linea}\n" for linea in lineas), f"{_FIN_BLOQUE}\n\n"])
+
+    bloque_marcado._navaja_bloques = True  # type: ignore[attr-defined]
+    document_layout.code_block_to_md = bloque_marcado
 
 
 def _cargar_motor() -> tuple[ModuleType, ModuleType]:
@@ -265,9 +396,14 @@ def _cargar_motor() -> tuple[ModuleType, ModuleType]:
     Solo aquí se importan: dentro del proceso del trabajo, ya aislado."""
     for nombre in _VARIABLES_DE_HILOS:
         os.environ[nombre] = "1"
+    # Sin la telemetría de onnxruntime (ver el principio del módulo): antes de cargarlo.
+    os.environ["ORT_DISABLE_TELEMETRY"] = "1"
     # onnxruntime carga numpy (y con él OpenBLAS): después de las variables.
     import onnxruntime
 
+    apagar_telemetria = getattr(onnxruntime, "disable_telemetry_events", None)
+    if callable(apagar_telemetria):
+        apagar_telemetria()
     _sesiones_de_un_hilo(onnxruntime)
     onnxruntime.set_default_logger_severity(4)
 
@@ -283,6 +419,7 @@ def _cargar_motor() -> tuple[ModuleType, ModuleType]:
     from pymupdf4llm.helpers import document_layout, utils
 
     _barras_escapadas_en_tablas(utils)
+    _bloques_de_codigo_marcados(document_layout)
     pymupdf4llm.use_layout(True)
     # Crea el modelo (y sus sesiones de un hilo) aquí, no a mitad de la primera página.
     import pymupdf.layout  # noqa: F401
@@ -361,6 +498,32 @@ def _enderezar_paginas(documento: Any) -> dict[int, int]:
     return giros
 
 
+def _preparar_texto(pymupdf: ModuleType, document_layout: ModuleType, analizado: Any) -> None:
+    """Quita las marcas (`_MARCAS`) de todo el texto del PDF y marca el código en línea.
+
+    Un tramo monoespaciado fuera de un bloque de código sale entre `_CODIGO` y `_FIN_CODIGO` y
+    sin la marca de monoespaciado (que haría que PyMuPDF4LLM pusiera sus acentos). En las cajas
+    que serán bloques de código (las mismas que elige `text_to_md`) se deja tal cual."""
+    monoespaciado = pymupdf.TEXT_FONT_MONOSPACED
+    for pagina in analizado.pages:
+        for caja in pagina.boxes:
+            lineas = caja.textlines or []
+            if not lineas:
+                continue
+            marcar = caja.boxclass not in _CLASES_DE_IMAGEN and not (
+                caja.boxclass not in _CLASES_SIN_BLOQUES
+                and not document_layout.is_superscripted(lineas[0])
+                and document_layout.is_monospaced(lineas)
+            )
+            for linea in lineas:
+                for tramo in linea["spans"]:
+                    texto = _quitar_marcas(tramo.get("text", ""))
+                    if marcar and tramo.get("flags", 0) & monoespaciado and texto.strip():
+                        texto = f"{_CODIGO}{texto.strip()}{_FIN_CODIGO}"
+                        tramo["flags"] &= ~monoespaciado
+                    tramo["text"] = texto
+
+
 def _texto_de_caja(caja: Any) -> str:
     return " ".join(
         tramo.get("text", "") for linea in caja.textlines or () for tramo in linea["spans"]
@@ -369,7 +532,12 @@ def _texto_de_caja(caja: Any) -> str:
 
 def _quitar_cabeceras_repetidas(analizado: Any) -> None:
     """Deja cada cabecera o pie de página la primera vez que sale y quita las siguientes con el
-    mismo texto (sin distinguir mayúsculas, espacios ni cifras)."""
+    mismo texto (sin distinguir mayúsculas, espacios ni cifras).
+
+    Al no contar las cifras, también iguala textos que solo cambian en ellas: «Capítulo 1» y
+    «Capítulo 2» como cabecera son la misma, y la segunda no sale. Es el precio de quitar los
+    números de página («Página 3 de 10»); el título del capítulo suele estar además en el
+    cuerpo."""
     vistas: set[str] = set()
     for pagina in analizado.pages:
         quedan = []
@@ -404,8 +572,8 @@ class _Imagenes:
         return self.cantidad >= MAXIMO_IMAGENES or self.bytes >= MAXIMO_BYTES_IMAGENES
 
     def parece_guardada(self, clave: object) -> bool:
-        """Si una zona con esta clave (las imágenes del PDF que tiene y su tamaño) ya se ha
-        guardado: puede ser la misma imagen, que no cuenta para los topes."""
+        """Si una zona con esta clave (`_clave_de_zona`) ya se ha guardado: puede ser la misma
+        imagen, que no cuenta para los topes."""
         return clave is not None and clave in self._claves
 
     def anadir(self, png: bytes, clave: object = None) -> str | None:
@@ -464,18 +632,25 @@ def _pintar(pymupdf: ModuleType, pagina: Any, zona: Any, giro: int = 0) -> bytes
 
 
 def _clave_de_zona(zona: Any, imagenes_de_pagina: list[dict[str, Any]]) -> object:
-    """Las imágenes del PDF que caen en la zona y su tamaño, o `None` si no tiene ninguna (un
-    dibujo: no se puede saber si es igual a otro sin pintarlo)."""
-    referencias = tuple(
+    """El tamaño de la zona y las dimensiones (ancho, alto, componentes de color y bits por
+    componente) de las imágenes del PDF que caen en ella, o `None` si no tiene ninguna (un
+    dibujo: no se puede saber si es igual a otro sin pintarlo). Es una pista barata: si dos
+    zonas la comparten, se pinta la segunda y la huella del PNG dice si es la misma."""
+    dimensiones = tuple(
         sorted(
-            imagen["xref"]
+            (
+                int(imagen.get("width") or 0),
+                int(imagen.get("height") or 0),
+                int(imagen.get("colorspace") or 0),
+                int(imagen.get("bpc") or 0),
+            )
             for imagen in imagenes_de_pagina
-            if imagen.get("xref") and zona.intersects(imagen["bbox"])
+            if zona.intersects(imagen["bbox"])
         )
     )
-    if not referencias:
+    if not dimensiones:
         return None
-    return (round(zona.width), round(zona.height), referencias)
+    return (round(zona.width), round(zona.height), dimensiones)
 
 
 def _extraer_imagenes(
@@ -507,8 +682,10 @@ def _extraer_imagenes(
             clave = None
             try:
                 if imagenes_de_pagina is None:
-                    # Sin `hashes`: no descomprime las imágenes.
-                    imagenes_de_pagina = pagina.get_image_info(xrefs=True)
+                    # Sin argumentos: solo lee las cabeceras de las imágenes, sin descomprimir
+                    # ninguna. Con `hashes` o `xrefs`, PyMuPDF las descomprime todas (una
+                    # página escaneada pasa de milésimas a casi medio segundo).
+                    imagenes_de_pagina = pagina.get_image_info()
                 clave = _clave_de_zona(zona, imagenes_de_pagina)
             except Exception:
                 imagenes_de_pagina = []
@@ -526,39 +703,106 @@ def _extraer_imagenes(
                 caja.image = imagenes.anadir(png, clave)
 
 
-def _neutralizar(linea: str) -> str:
-    """El texto de una línea sin Markdown ni HTML activos (ver el principio del módulo)."""
-    linea = linea.replace("\\", "\\\\").replace("[", "\\[")
+def _escapar(texto: str) -> str:
+    """Texto del PDF sin Markdown ni HTML activos (ver el principio del módulo)."""
+    texto = texto.replace("\\", "\\\\").replace("[", "\\[").replace("`", "\\`")
     trozos = []
     ultimo = 0
-    for etiqueta in _ETIQUETA_PERMITIDA.finditer(linea):
-        trozos.append(linea[ultimo : etiqueta.start()].replace("<", "&lt;"))
+    for etiqueta in _ETIQUETA_PERMITIDA.finditer(texto):
+        trozos.append(texto[ultimo : etiqueta.start()].replace("<", "&lt;"))
         trozos.append(etiqueta.group())
         ultimo = etiqueta.end()
-    trozos.append(linea[ultimo:].replace("<", "&lt;"))
-    return "".join(trozos).replace(_BARRA_EN_CELDA, "\\|")
+    trozos.append(texto[ultimo:].replace("<", "&lt;"))
+    escapado = "".join(trozos).replace(_BARRA_EN_CELDA, "\\|")
+    # Las marcas que queden sueltas (un código en línea sin cerrar) no salen.
+    return _quitar_marcas(escapado)
+
+
+def _serie_mas_larga(texto: str) -> int:
+    return max((len(serie) for serie in _SERIE_DE_ACENTOS.findall(texto)), default=0)
+
+
+def _codigo_en_linea(contenido: str) -> str:
+    """Código en línea con el contenido tal cual, entre delimitadores más largos que cualquier
+    serie de acentos de dentro. Una consulta de Dataview sale como texto escapado."""
+    if contenido.lstrip().startswith(_PREFIJOS_DATAVIEW):
+        return _escapar(contenido)
+    delimitador = "`" * (_serie_mas_larga(contenido) + 1)
+    # CommonMark quita un espacio a cada lado si los hay en los dos: así un acento al
+    # principio o al final no se junta con el delimitador.
+    relleno = " " if contenido.startswith("`") or contenido.endswith("`") else ""
+    return f"{delimitador}{relleno}{contenido}{relleno}{delimitador}"
+
+
+def _neutralizar(linea: str) -> str:
+    """Una línea que no es de bloque de código ni una línea de imagen propia: el texto
+    escapado y el código en línea marcado, activo."""
+    trozos = []
+    ultimo = 0
+    for codigo in _CODIGO_EN_LINEA.finditer(linea):
+        trozos.append(_escapar(linea[ultimo : codigo.start()]))
+        trozos.append(_codigo_en_linea(codigo.group(1)))
+        ultimo = codigo.end()
+    trozos.append(_escapar(linea[ultimo:]))
+    neutralizada = "".join(trozos)
+    valla = _VALLA_DE_TILDES.match(neutralizada)
+    if valla:
+        neutralizada = f"{valla.group(1)}\\{neutralizada[valla.end(1) :]}"
+    return neutralizada
+
+
+def _valla(lineas: list[str]) -> str:
+    """Valla de un bloque de código: más larga que cualquier serie de acentos de dentro, para
+    que el texto del PDF no la pueda cerrar."""
+    return "`" * max(3, max((_serie_mas_larga(linea) for linea in lineas), default=0) + 1)
 
 
 def _limpiar_markdown(texto: str, rutas_de_imagenes: Iterable[str] = ()) -> bytes:
-    """Neutraliza el marcado que venga del PDF, deja como mucho una línea en blanco seguida y
-    termina con un salto de línea. Nunca vacío: la web no acepta un resultado de 0 bytes.
+    """Neutraliza el marcado que venga del PDF, deja como mucho una línea en blanco seguida
+    (fuera de los bloques de código) y termina con un salto de línea. Nunca vacío: la web no
+    acepta un resultado de 0 bytes.
 
-    Solo quedan activas las líneas de imagen que ha escrito esta herramienta (`![](ruta)`, con
-    una ruta de `rutas_de_imagenes`)."""
+    Solo quedan activos lo que genera la herramienta: las líneas de imagen (`![](ruta)`, con una
+    ruta de `rutas_de_imagenes`), los bloques de código, el código en línea y las barras de las
+    tablas (ver el principio del módulo)."""
     nuestras = {f"![]({ruta})" for ruta in rutas_de_imagenes}
-    lineas = []
-    for linea in texto.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        if linea.strip() in _MARCAS_DE_TEXTO_EN_IMAGEN:
+    lineas = texto.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    salida: list[str] = []
+    en_blanco = 0
+    indice = 0
+    while indice < len(lineas):
+        linea = lineas[indice]
+        indice += 1
+        if linea == _BLOQUE:
+            contenido = []
+            while indice < len(lineas) and lineas[indice] != _FIN_BLOQUE:
+                contenido.append(lineas[indice])
+                indice += 1
+            indice += 1  # La línea `_FIN_BLOQUE`.
+            valla = _valla(contenido)
+            salida += [valla, *contenido, valla]
+            en_blanco = 0
             continue
-        lineas.append(linea if linea in nuestras else _neutralizar(linea))
-    limpio = _LINEAS_EN_BLANCO.sub("\n\n", "\n".join(lineas)).strip()
+        linea = _MARCAS_DE_TEXTO_EN_IMAGEN.sub("", linea)
+        if linea not in nuestras:
+            linea = _neutralizar(linea)
+        if _LINEA_EN_BLANCO.fullmatch(linea):
+            en_blanco += 1
+            if en_blanco > 1:
+                continue
+            linea = ""
+        else:
+            en_blanco = 0
+        salida.append(linea)
+    limpio = "\n".join(salida).strip("\n")
     return (limpio + "\n").encode("utf-8", errors="replace")
 
 
 def _convertir(entrada: Path, carpeta: Path, paginas_maximas: int, fin: float) -> Resultado:
     imagenes = _Imagenes(carpeta / NOMBRE_PARCIAL)
     try:
-        return _convertir_y_guardar(entrada, carpeta, paginas_maximas, fin, imagenes)
+        with _carpeta_del_motor(carpeta):
+            return _convertir_y_guardar(entrada, carpeta, paginas_maximas, fin, imagenes)
     finally:
         # Si falla a medias, el `.zip` se cierra antes de borrarlo (en Windows, abierto no se
         # puede borrar). Cerrarlo dos veces no hace nada. Un fallo al cerrar no tapa el código
@@ -585,6 +829,7 @@ def _convertir_y_guardar(
             show_progress=False,
         )
         _comprobar_reloj(fin)
+        _preparar_texto(pymupdf, document_layout, analizado)
         _quitar_cabeceras_repetidas(analizado)
         _extraer_imagenes(pymupdf, documento, analizado, imagenes, fin, giros)
         _comprobar_reloj(fin)
@@ -615,30 +860,53 @@ def _convertir_y_guardar(
 
 
 def _borrar_salidas(carpeta: Path) -> None:
-    for nombre in (NOMBRE_PARCIAL, NOMBRE_MD, NOMBRE_ZIP):
-        with contextlib.suppress(OSError):
-            (carpeta / nombre).unlink(missing_ok=True)
+    """Borra lo que haya escrito la conversión. Una alarma que sonara aquí (no debería: ya está
+    desarmada) no lo deja a medias."""
+    for nombre in (NOMBRE_PARCIAL, NOMBRE_MD, NOMBRE_ZIP, CARPETA_MOTOR):
+        for _intento in range(3):
+            try:
+                ruta = carpeta / nombre
+                if ruta.is_dir() and not ruta.is_symlink():
+                    shutil.rmtree(ruta, ignore_errors=True)
+                else:
+                    ruta.unlink(missing_ok=True)
+                break
+            except _TiempoAgotado:
+                continue
+            except OSError:
+                break
 
 
 def convertir(entrada: Path, carpeta: Path, *, paginas_maximas: int) -> Resultado:
     """Convierte `entrada` y escribe el resultado en `carpeta`. Lanza `ErrorHerramienta` sin
     rastro de la excepción original (puede llevar la ruta o trozos del contenido) y, si falla,
     no deja nada escrito."""
+    # Absolutas: la conversión cambia de directorio actual (`_carpeta_del_motor`).
+    entrada = Path(os.path.abspath(entrada))
+    carpeta = Path(os.path.abspath(carpeta))
     plazo = _plazo_s()
     if plazo <= 0:
         raise ErrorHerramienta("tiempo-agotado")
     fin = time.monotonic() + plazo
     codigo: CodigoError | None = None
     resultado: Resultado | None = None
+    alarma = _Alarma()
     try:
-        with _silencio(), _alarma(plazo):
-            resultado = _convertir(entrada, carpeta, paginas_maximas, fin)
+        try:
+            with _silencio():
+                alarma.armar(plazo)
+                resultado = _convertir(entrada, carpeta, paginas_maximas, fin)
+        except _TiempoAgotado:
+            codigo = "tiempo-agotado"
+        except ErrorHerramienta as error:
+            codigo = error.codigo
+        except Exception:
+            codigo = "desconocido"
+        finally:
+            # Aunque sonara al salir del bloque: después de esto ya no puede sonar.
+            alarma.desarmar()
     except _TiempoAgotado:
         codigo = "tiempo-agotado"
-    except ErrorHerramienta as error:
-        codigo = error.codigo
-    except Exception:
-        codigo = "desconocido"
     if codigo is not None or resultado is None:
         _borrar_salidas(carpeta)
         # Fuera del except: no arrastra la excepción original.
