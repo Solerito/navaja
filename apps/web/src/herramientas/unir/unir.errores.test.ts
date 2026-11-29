@@ -91,6 +91,21 @@ describe("sin memoria al unir", () => {
 });
 
 describe("otros fallos dentro de la unión", () => {
+  it("demasiadas-paginas es del total: no señala ningún archivo", async () => {
+    const limite = unir.ficha.limites.paginasMaximas;
+    const documento = await PDFDocument.create();
+    for (let pagina = 0; pagina < limite; pagina++) {
+      documento.addPage([100, 100]);
+    }
+    const bytes = await documento.save();
+    const lleno = new File([bytes as Uint8Array<ArrayBuffer>], "lleno.pdf", {
+      type: "application/pdf",
+    });
+    expect(
+      await falloDe(ejecutarHerramienta(unir, [lleno, await pdf(100)], {})),
+    ).toEqual({ codigo: "demasiadas-paginas", archivo: undefined });
+  });
+
   it("un archivo que se lee pero no se puede copiar: pdf-danado, con su posición", async () => {
     const copiar = PDFDocument.prototype.copyPages;
     let llamadas = 0;

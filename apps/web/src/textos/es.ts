@@ -24,7 +24,7 @@ const archivoEnError = (nombre: string, posicion?: number) =>
 /** Lo que hay que hacer con cada error, con o sin el nombre del archivo. */
 const consejos = {
   protegido:
-    "Ábrelo con la contraseña, guarda una copia sin ella (por ejemplo, con «Imprimir» y «Guardar como PDF») y vuelve a intentarlo con esa copia.",
+    "Quítale la protección con el programa con el que se protegió, o pide una copia sin ella a quien te lo envió, y vuelve a intentarlo con esa copia.",
   danado:
     "Prueba a abrirlo y guardarlo de nuevo como PDF, o vuelve a empezar sin él.",
   memoria: "con menos archivos a la vez o en un equipo con más memoria.",
@@ -264,7 +264,7 @@ export const textos = {
    */
   erroresDeArchivo: {
     "pdf-protegido": (nombre: string, posicion?: number) =>
-      `${archivoEnError(nombre, posicion)} está protegido con contraseña. ${consejos.protegido}`,
+      `${archivoEnError(nombre, posicion)} está protegido con contraseña o de una forma que no se puede abrir aquí. ${consejos.protegido}`,
     "pdf-danado": (nombre: string, posicion?: number) =>
       `${archivoEnError(nombre, posicion)} está dañado o no es un PDF válido. ${consejos.danado}`,
   } satisfies Partial<
