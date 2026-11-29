@@ -1,7 +1,8 @@
-"""Modo Rápido: PDF a Markdown con PyMuPDF4LLM y su análisis de maquetación (pymupdf-layout).
+"""Modo Rápido: PDF a Markdown con PyMuPDF4LLM y su análisis de maquetación (`pymupdf.layout`).
 
-PyMuPDF4LLM 2.2 usa por defecto el modelo de maquetación de `pymupdf-layout` (una red con
-onnxruntime) si está instalado: clasifica cada bloque de la página (título, encabezado de
+PyMuPDF4LLM 2.2 usa por defecto el modelo de maquetación que trae PyMuPDF 2.x en
+`pymupdf.layout` (una red con onnxruntime; el paquete `pymupdf-layout` es solo de transición):
+clasifica cada bloque de la página (título, encabezado de
 sección, lista, tabla, imagen, cabecera y pie de página...) y con eso salen los títulos, las
 listas y las tablas. Aquí se activa a propósito (`use_layout(True)`) y se usa sin OCR: un PDF
 escaneado sale sin texto (el aviso es de la tarea 14).
@@ -316,7 +317,7 @@ def _quitar_marcas(texto: str) -> str:
 def _sesiones_de_un_hilo(ort: ModuleType) -> None:
     """Hace que toda sesión de onnxruntime use un solo hilo y solo la CPU.
 
-    pymupdf-layout crea sus sesiones sin decir cuántos hilos (onnxruntime usaría uno por
+    `pymupdf.layout` crea sus sesiones sin decir cuántos hilos (onnxruntime usaría uno por
     núcleo) ni admite que se le pase: se cambia la clase en el módulo, antes de que las cree.
     Solo afecta a este proceso."""
     base = ort.InferenceSession
