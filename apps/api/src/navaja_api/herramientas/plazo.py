@@ -27,3 +27,14 @@ def tiempo_restante() -> float:
     if _fin is None:
         return float(TIEMPO_MAXIMO_S_POR_DEFECTO)
     return max(_fin - time.monotonic(), 0.0)
+
+
+MARGEN_S = 10
+"""Lo que una herramienta deja sin usar antes del final del trabajo para limpiar y responder."""
+
+
+def plazo_con_margen(margen_s: float = MARGEN_S) -> float:
+    """Segundos que puede usar una herramienta (o el programa que lance): lo que le queda al
+    trabajo menos `margen_s`, o la mitad si queda poco. Nunca negativo."""
+    restante = tiempo_restante()
+    return max(restante - margen_s, restante / 2)

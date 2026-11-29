@@ -7,7 +7,7 @@ export type Opciones = Readonly<Record<string, never>>;
 
 /**
  * PDF a Markdown en el servidor con PyMuPDF4LLM (modo Rápido). Devuelve
- * `documento.md` o, si el PDF tiene imágenes, `documento.zip` con el `.md` y
+ * `documento.md` o, si se extraen imágenes, `documento.zip` con el `.md` y
  * la carpeta `imagenes/`. Si deja fuera alguna imagen, el resultado lleva el
  * aviso «imagenes-omitidas».
  */

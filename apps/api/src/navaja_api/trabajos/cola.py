@@ -231,6 +231,7 @@ class ColaEnMemoria:
                 continue
             trabajo.estado = "procesando"
             inicio = self._reloj()
+            trabajo.iniciado = inicio
             try:
                 respuesta = await self._ejecutar(trabajo)
             except Exception:
@@ -257,7 +258,7 @@ class ColaEnMemoria:
     def tiempo_maximo_s(self, trabajo: Trabajo) -> float:
         """El tiempo máximo del trabajo: el de la ficha de su herramienta si lo pone; si no, el
         del servidor (`NAVAJA_TIEMPO_MAXIMO_S`)."""
-        if trabajo.tiempo_maximo_s is not None and trabajo.tiempo_maximo_s > 0:
+        if trabajo.tiempo_maximo_s is not None:
             return trabajo.tiempo_maximo_s
         return self._tiempo_maximo_s
 

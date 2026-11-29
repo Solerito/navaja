@@ -101,9 +101,10 @@ async def crear_trabajo(request: Request) -> Response:
         return _rechazo(herramienta, declarado, 413, "demasiado-grande")
 
     try:
-        id_trabajo, entrada = gestor.reservar(limite)
+        id_trabajo, entrada = gestor.reservar(limite, herramienta.ficha.limites.tiempo_maximo_s)
     except (ColaLlena, OSError):
-        # Sin hueco en la cola, sin presupuesto o sin sitio para crear la carpeta.
+        # Sin hueco en la cola, sin presupuesto, sin tiempo para procesarlo antes de que
+        # caduque o sin sitio para crear la carpeta.
         return _rechazo(herramienta, max(declarado or 0, 0), 503, "cola-llena")
     try:
         async with asyncio.timeout(gestor.config.tiempo_subida_s):

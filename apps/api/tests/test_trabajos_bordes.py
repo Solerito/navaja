@@ -641,6 +641,9 @@ def test_al_pasarse_del_tiempo_el_trabajo_acaba_en_error_y_no_deja_nada(
 def test_si_caduca_durante_el_proceso_se_mata_y_se_borra(
     base: Path, pdf: bytes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Con 3 s de caducidad, la cola rechazaría el trabajo por no poder terminarlo a tiempo
+    # (`caduca_antes_de_terminar`); aquí se prueba la red de debajo, por si esa cuenta fallara.
+    monkeypatch.setattr(GestorTrabajos, "caduca_antes_de_terminar", lambda *_: False)
     with _cliente(base, caducidad_s=3, intervalo_limpieza_s=0.2) as cliente:
         _hacer_lentos(cliente, monkeypatch, LENTO)
         id_trabajo = cliente.post(URL, content=pdf, headers=PDF).json()["id"]

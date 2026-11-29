@@ -39,8 +39,8 @@ describe("pdf-a-markdown en la web", () => {
     const { nombre, descripcion } = textos.herramientas["pdf-a-markdown"];
     expect(nombre).toBeTruthy();
     expect(descripcion).toBeTruthy();
-    const antes = textos.opciones["pdf-a-markdown"].antesDeSubir(300);
-    expect(antes).toContain("300 páginas");
+    const antes = textos.opciones["pdf-a-markdown"].antesDeSubir(150);
+    expect(antes).toContain("150 páginas");
     expect(antes).toContain("protegidos");
     expect(antes).toContain(".md");
     expect(antes).toContain(".zip");

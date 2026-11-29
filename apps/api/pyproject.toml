@@ -6,9 +6,11 @@ requires-python = ">=3.13"
 license = "AGPL-3.0-only"
 dependencies = [
     "fastapi>=0.162.4",
+    "onnxruntime>=1.32.0",
     "pikepdf>=10.18.3",
     "pydantic>=2.14.3",
-    "pymupdf4llm>=2.2",
+    "pymupdf>=2.2,<2.3",
+    "pymupdf4llm>=2.2,<2.3",
     "uvicorn>=0.54.0",
 ]
 

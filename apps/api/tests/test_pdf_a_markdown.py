@@ -10,6 +10,7 @@ import asyncio
 import io
 import json
 import os
+import re
 import signal
 import struct
 import subprocess
@@ -19,6 +20,7 @@ import time
 import traceback
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pikepdf
@@ -27,6 +29,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from navaja_api.config import Config
+from navaja_api.herramientas import plazo
 from navaja_api.herramientas.contrato import ErrorHerramienta, Resultado, ejecutar_herramienta
 from navaja_api.herramientas.pdf_a_markdown import Opciones, pdf_a_markdown, rapido
 from navaja_api.herramientas.registro import HERRAMIENTAS, obtener
@@ -165,17 +168,17 @@ def test_esta_registrada_y_publicada() -> None:
     assert obtener("pdf-a-markdown") is pdf_a_markdown
 
 
-def test_la_ficha_un_pdf_de_hasta_50_mib_y_300_paginas() -> None:
+def test_la_ficha_un_pdf_de_hasta_50_mib_y_150_paginas() -> None:
     ficha = pdf_a_markdown.ficha
     assert ficha.donde == "servidor"
     assert (ficha.entrada.minimo_archivos, ficha.entrada.maximo_archivos) == (1, 1)
     assert ficha.limites.tamano_maximo_bytes == 50 * 1024 * 1024
-    assert ficha.limites.paginas_maximas == 300
+    assert ficha.limites.paginas_maximas == 150
     assert pdf_a_markdown.programas == ()
 
 
 def test_declara_su_propio_tiempo_maximo_de_240_s() -> None:
-    """Con un hilo, 300 páginas de texto denso no caben en los 120 s del servidor."""
+    """Con un hilo, 150 páginas de texto denso pueden pasar de los 120 s del servidor."""
     assert pdf_a_markdown.ficha.limites.tiempo_maximo_s == 240
     assert HERRAMIENTAS["comprimir"].ficha.limites.tiempo_maximo_s is None
 
@@ -366,7 +369,7 @@ def test_pagina_enorme(tmp_path: Path) -> None:
 
 
 def test_sin_tiempo_no_empieza(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(rapido, "tiempo_restante", lambda: 0.0)
+    monkeypatch.setattr(plazo, "tiempo_restante", lambda: 0.0)
     assert _error(tmp_path, pdf_solo_texto()).codigo == "tiempo-agotado"
     assert _archivos(tmp_path) == {"entrada.pdf"}
 
@@ -379,8 +382,8 @@ def test_si_se_acaba_el_tiempo_a_medias_borra_el_zip(
     comprobar = rapido._comprobar_reloj
     guardadas: list[str] = []
 
-    def anadir_y_apuntar(self: rapido._Imagenes, png: bytes) -> str | None:
-        ruta = anadir(self, png)
+    def anadir_y_apuntar(self: rapido._Imagenes, png: bytes, clave: object = None) -> str | None:
+        ruta = anadir(self, png, clave)
         guardadas.append(str(ruta))
         return ruta
 
@@ -399,15 +402,18 @@ def test_si_se_acaba_el_tiempo_a_medias_borra_el_zip(
 def test_el_plazo_deja_margen_antes_del_tiempo_del_trabajo(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(rapido, "tiempo_restante", lambda: 120.0)
+    monkeypatch.setattr(plazo, "tiempo_restante", lambda: 120.0)
     assert rapido._plazo_s() == 120.0 - rapido.MARGEN_TIEMPO_S
-    monkeypatch.setattr(rapido, "tiempo_restante", lambda: 8.0)
+    monkeypatch.setattr(plazo, "tiempo_restante", lambda: 8.0)
     assert rapido._plazo_s() == 4.0
 
 
 @pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="Solo en POSIX")
 def test_la_alarma_corta_a_medias_y_se_retira() -> None:
     anterior = signal.getsignal(signal.SIGALRM)
+    with rapido._alarma(30):
+        # Vuelve a sonar cada segundo si la primera se pierde.
+        assert signal.getitimer(signal.ITIMER_REAL)[1] == pytest.approx(1.0)
     with pytest.raises(rapido._TiempoAgotado), rapido._alarma(0.05):
         time.sleep(2)
     assert signal.getsignal(signal.SIGALRM) == anterior
@@ -634,3 +640,175 @@ def test_la_conversion_cabe_en_la_memoria_del_trabajo_y_no_deja_hilos(tmp_path: 
     assert pico_mib < 0.85 * Config(carpeta_trabajos=tmp_path).memoria_trabajo_bytes / 2**20, (
         f"Memoria virtual máxima: {pico_mib:.0f} MiB"
     )
+
+
+# --- Cabeceras, páginas giradas y marcado --------------------------------------------------------
+
+
+def _caja(clase: str, texto: str) -> SimpleNamespace:
+    return SimpleNamespace(boxclass=clase, textlines=[{"spans": [{"text": texto}]}])
+
+
+def test_las_cabeceras_y_pies_repetidos_solo_salen_la_primera_vez() -> None:
+    paginas = [
+        SimpleNamespace(
+            boxes=[
+                _caja("page-header", f"Empresa  Ejemplo — página {numero}"),
+                _caja("text", f"Cuerpo {numero}"),
+                _caja("page-footer", f"{numero} de 3"),
+                _caja("page-footer", "Solo en la tercera" if numero == 3 else ""),
+            ]
+        )
+        for numero in (1, 2, 3)
+    ]
+    rapido._quitar_cabeceras_repetidas(SimpleNamespace(pages=paginas))
+    textos = [[rapido._texto_de_caja(c) for c in pagina.boxes] for pagina in paginas]
+    assert textos[0] == ["Empresa  Ejemplo — página 1", "Cuerpo 1", "1 de 3", ""]
+    assert textos[1] == ["Cuerpo 2", ""]
+    assert textos[2] == ["Cuerpo 3", "Solo en la tercera"]
+
+
+def test_una_pagina_con_el_texto_escrito_para_su_giro_tambien_se_lee(tmp_path: Path) -> None:
+    """Texto escrito en vertical en una página con `/Rotate` 90 (una tabla apaisada): se ve
+    horizontal y se lee."""
+    documento = pymupdf.open()
+    hoja = documento.new_page()
+    for numero in range(6):
+        hoja.insert_text(
+            (100 + 20 * numero, 700), f"{CONTENIDO} apaisada {numero}", fontsize=11, rotate=90
+        )
+    hoja.set_rotation(90)
+    texto = _convertir(tmp_path, documento.tobytes()).ruta.read_text(encoding="utf-8")
+    assert f"{CONTENIDO} apaisada 0" in texto
+
+
+PELIGROSAS = [
+    "<img src=https://ejemplo.invalid/espia.png>",
+    "<script>alert(1)</script>",
+    "<iframe src=https://ejemplo.invalid></iframe>",
+    "[pulsa](javascript:alert(1))",
+    "![](https://ejemplo.invalid/espia.png)",
+    "![[../secreto.png]]",
+    "<https://ejemplo.invalid>",
+    "\\<b onmouseover=alert(1)>x</b>",
+    "\\[x](javascript:alert(1))",
+    "[x][r]",
+    "[r]: javascript:alert(1)",
+    "![](imagenes/imagen-001.png)",
+]
+
+
+def _sin_marcado_activo(texto: str, propias: frozenset[str] = frozenset()) -> None:
+    """Sin `<` salvo las etiquetas permitidas y con todo `[` escapado (precedido de un número
+    impar de barras), salvo en las líneas de imagen propias."""
+    for linea in texto.splitlines():
+        if linea in propias:
+            continue
+        assert "<" not in rapido._ETIQUETA_PERMITIDA.sub("", linea), linea
+        for corchete in re.finditer(r"\[", linea):
+            antes = linea[: corchete.start()]
+            barras = len(antes) - len(antes.rstrip("\\"))
+            assert barras % 2 == 1, linea
+
+
+@pytest.mark.parametrize("cadena", PELIGROSAS)
+def test_la_limpieza_neutraliza_el_marcado_del_pdf(cadena: str) -> None:
+    texto = rapido._limpiar_markdown(f"Antes {cadena} después\n{cadena}\n").decode("utf-8")
+    _sin_marcado_activo(texto)
+
+
+def test_la_limpieza_respeta_el_markdown_que_genera_pymupdf4llm() -> None:
+    generado = (
+        "# **Título**\n\n## Sección\n\n- Primer punto\n\n**negrita** _cursiva_ ~~tachado~~\n\n"
+        "|Mes|Nota￿extra|\n|---|---|\n|Enero|uno<br>dos|\n\n"
+        "x<sup>2</sup> <u>sub</u> <mark>marca</mark>\n\n> Nota al pie\n\n"
+        "<!-- Start of picture text -->\ntexto<br><!-- End of picture text -->\n\n"
+        "![](imagenes/imagen-001.png)\n"
+    )
+    texto = rapido._limpiar_markdown(generado, {"imagenes/imagen-001.png"}).decode("utf-8")
+    for esperado in (
+        "# **Título**",
+        "## Sección",
+        "- Primer punto",
+        "**negrita** _cursiva_ ~~tachado~~",
+        "|Mes|Nota\\|extra|",
+        "|---|---|",
+        "|Enero|uno<br>dos|",
+        "x<sup>2</sup> <u>sub</u> <mark>marca</mark>",
+        "> Nota al pie",
+        "![](imagenes/imagen-001.png)",
+    ):
+        assert esperado in texto.splitlines(), (esperado, texto)
+    assert "<!--" not in texto
+    assert "texto<br>" in texto
+    _sin_marcado_activo(texto, frozenset({"![](imagenes/imagen-001.png)"}))
+
+
+def test_una_linea_de_imagen_que_no_es_nuestra_se_neutraliza() -> None:
+    texto = rapido._limpiar_markdown(
+        "![](imagenes/imagen-001.png)\n![](imagenes/imagen-002.png)", {"imagenes/imagen-001.png"}
+    ).decode("utf-8")
+    assert texto.splitlines() == ["![](imagenes/imagen-001.png)", "!\\[](imagenes/imagen-002.png)"]
+
+
+def test_el_marcado_del_pdf_sale_neutralizado(tmp_path: Path) -> None:
+    documento = pymupdf.open()
+    hoja = documento.new_page()
+    hoja.insert_htmlbox(pymupdf.Rect(50, 50, 545, 120), f"<h1>Marcado</h1><p>{CONTENIDO}</p>")
+    y = 200
+    for cadena in PELIGROSAS:
+        hoja.insert_text((60, y), cadena, fontsize=11)
+        y += 18
+    hoja.insert_image(pymupdf.Rect(100, 500, 400, 725), pixmap=_pixmap())
+    resultado = _convertir(tmp_path, documento.tobytes())
+    contenido = _zip(resultado.ruta)
+    texto = contenido["documento.md"].decode("utf-8")
+    assert CONTENIDO in texto
+    assert "&lt;script>" in texto
+    propia = "![](imagenes/imagen-001.png)"
+    _sin_marcado_activo(texto, frozenset({propia}))
+    # La línea igual a la nuestra que viene del texto del PDF también sale escapada: solo queda
+    # activo el enlace que escribe la herramienta.
+    assert texto.splitlines().count(propia) == 1
+    assert set(contenido) == {"documento.md", "imagenes/imagen-001.png"}
+
+
+def test_el_texto_que_no_es_utf8_valido_no_tumba_la_limpieza() -> None:
+    assert rapido._limpiar_markdown("a\ud800b") == b"a?b\n"
+
+
+# --- Topes antes de pintar -----------------------------------------------------------------------
+
+
+def _contar_pintadas(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    pintar = rapido._pintar
+    llamadas: list[int] = []
+
+    def pintar_y_contar(*argumentos: Any) -> bytes | None:
+        llamadas.append(1)
+        return pintar(*argumentos)
+
+    monkeypatch.setattr(rapido, "_pintar", pintar_y_contar)
+    return llamadas
+
+
+def test_con_el_tope_lleno_no_se_pinta_ninguna_imagen_mas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rapido, "MAXIMO_IMAGENES", 1)
+    llamadas = _contar_pintadas(monkeypatch)
+    resultado = _convertir(tmp_path, pdf_con_imagenes(3))
+    assert resultado.aviso == "imagenes-omitidas"
+    assert len(llamadas) == 1
+
+
+def test_con_el_tope_lleno_solo_se_pinta_lo_que_parece_repetido(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La misma imagen del PDF al mismo tamaño se pinta para confirmar que es la guardada."""
+    monkeypatch.setattr(rapido, "MAXIMO_IMAGENES", 1)
+    llamadas = _contar_pintadas(monkeypatch)
+    resultado = _convertir(tmp_path, pdf_con_imagenes(3, distintas=False))
+    assert resultado.aviso is None
+    assert len(llamadas) == 3
+    assert _zip(resultado.ruta)["documento.md"].count(b"![](imagenes/imagen-001.png)") == 3

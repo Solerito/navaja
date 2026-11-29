@@ -18,12 +18,35 @@ El PDF ya ha pasado la validación común con pikepdf (cifrado, dañado, página
 a abrir aquí, con sus avisos y errores apagados (llevan trozos del contenido), y se vuelven a
 mirar el cifrado y las páginas, porque MuPDF repara a su manera y podría ver otra cosa.
 
+Páginas giradas (`/Rotate`): PyMuPDF4LLM quita el giro antes de analizar cada página
+(`remove_rotation`), conservando cómo se ve. Si el texto estaba escrito en horizontal sin girar
+(por ejemplo, una página girada en un visor), tras quitar el giro queda en vertical o boca abajo,
+y PyMuPDF4LLM solo lee líneas horizontales: se perdía todo. Por eso, antes de analizar, una
+página girada cuyo texto es horizontal sin girar se deja sin giro (`set_rotation(0)`), y sus
+imágenes se pintan después con el giro original, como se ven. Si el texto está escrito para el
+giro (una tabla apaisada), se deja y PyMuPDF4LLM lo endereza.
+
+Cabeceras y pies de página: se conservan, salvo los que repiten el texto de uno anterior (sin
+contar las cifras, como «Página 3 de 10»), que solo salen la primera vez. El modelo marca a veces
+como cabecera texto que no lo es (una línea suelta, el remitente de una carta), y perder
+contenido es peor que repetir una cabecera.
+
+Marcado: el texto del PDF no puede salir como Markdown o HTML activo (una imagen remota, un
+`<script>`, un enlace `javascript:` o de Obsidian). Se escapan las barras invertidas, todos los
+`[` (sin ellos no hay enlaces, imágenes ni enlaces de Obsidian) y todos los `<` (sin ellos no hay
+HTML ni enlaces automáticos), salvo las etiquetas sin atributos que genera PyMuPDF4LLM (`<br>`,
+`<sup>`, `<u>`, `<mark>`) y las líneas de imagen que genera esta herramienta. Los `>` se dejan:
+sin `<` no cierran nada, y PyMuPDF4LLM los usa para las notas al pie. Una `|` dentro de una celda
+de tabla va escapada.
+
 Imágenes: el modelo marca las zonas de imagen (fotos, gráficos, fórmulas) y aquí se pinta cada
 una a 150 ppp como mucho, con nombres fijos (`imagenes/imagen-001.png`...), nunca sacados del
 PDF. Se saltan las diminutas y las de un solo color; las repetidas (un logotipo en cada página)
-se guardan una vez. Con topes de número, de píxeles por imagen y de bytes entre todas: lo que no
-cabe (o no se puede pintar, por ejemplo una imagen enorme que no cabe en la memoria del trabajo)
-se deja fuera y el resultado lleva el aviso `imagenes-omitidas`.
+se guardan una vez. Con topes de número, de píxeles por imagen y de bytes entre todas. Con los
+topes llenos ya no se pinta ninguna, salvo las que parecen repetidas de una guardada (las mismas
+imágenes del PDF y el mismo tamaño), que se pintan para confirmarlo. Lo que no cabe (o no se
+puede pintar, por ejemplo una imagen enorme que no cabe en la memoria del trabajo) se deja fuera
+y el resultado lleva el aviso `imagenes-omitidas`.
 
 Tiempo: el trabajo para antes de que lo mate el servidor (`MARGEN_TIEMPO_S`), borra lo escrito
 a medias y responde `tiempo-agotado`. En POSIX, con una alarma (`SIGALRM`), que corta también a
@@ -42,17 +65,16 @@ import threading
 import time
 import warnings
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from navaja_api.config import MIB
 from navaja_api.herramientas.contrato import Aviso, CodigoError, ErrorHerramienta, Resultado
-from navaja_api.herramientas.plazo import tiempo_restante
+from navaja_api.herramientas.plazo import MARGEN_S, plazo_con_margen
 
 if TYPE_CHECKING:
     from types import ModuleType
-
-MIB = 1024 * 1024
 
 # Nombres fijos en la carpeta del trabajo; la descarga lleva el mismo nombre.
 NOMBRE_MD = "documento.md"
@@ -62,7 +84,7 @@ CARPETA_IMAGENES = "imagenes"
 
 # El trabajo para este margen antes de que se acabe su tiempo (o a la mitad, si queda poco),
 # para borrar lo escrito y responder `tiempo-agotado` él mismo.
-MARGEN_TIEMPO_S = 10
+MARGEN_TIEMPO_S = MARGEN_S
 
 # Imágenes.
 DPI_IMAGENES = 150
@@ -96,6 +118,17 @@ _VARIABLES_DE_HILOS = (
     "VECLIB_MAXIMUM_THREADS",
 )
 _LINEAS_EN_BLANCO = re.compile(r"\n{3,}")
+# Cabeceras y pies de página.
+_CLASES_DE_CABECERA = frozenset({"page-header", "page-footer"})
+_CIFRAS = re.compile(r"\d+")
+_ESPACIOS = re.compile(r"\s+")
+# Marca de una `|` dentro de una celda de tabla, que la limpieza cambia por `\|`. Es un
+# no-carácter de Unicode: no sale del texto de un PDF.
+_BARRA_EN_CELDA = "￿"
+# Las únicas etiquetas que se dejan: las que genera PyMuPDF4LLM, sin atributos.
+_ETIQUETA_PERMITIDA = re.compile(r"<(?:br|/?sup|/?u|/?mark)>")
+# Marcas de PyMuPDF4LLM alrededor del texto de una imagen: comentarios HTML, fuera.
+_MARCAS_DE_TEXTO_EN_IMAGEN = ("<!-- Start of picture text -->", "<!-- End of picture text -->")
 
 
 class _TiempoAgotado(BaseException):
@@ -132,8 +165,7 @@ def _silencio() -> Iterator[None]:
 def _plazo_s() -> float:
     """Segundos que tiene la conversión: lo que le queda al trabajo menos el margen (o la
     mitad, si queda poco)."""
-    restante = tiempo_restante()
-    return max(restante - MARGEN_TIEMPO_S, restante / 2)
+    return plazo_con_margen(MARGEN_TIEMPO_S)
 
 
 @contextlib.contextmanager
@@ -156,7 +188,8 @@ def _alarma(segundos: float) -> Iterator[None]:
 
     anterior = signal.signal(signal.SIGALRM, al_sonar)
     try:
-        signal.setitimer(signal.ITIMER_REAL, segundos)
+        # Vuelve a sonar cada segundo: si una biblioteca se tragara la primera, no las demás.
+        signal.setitimer(signal.ITIMER_REAL, segundos, 1.0)
         yield
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
@@ -203,6 +236,28 @@ def _sesiones_de_un_hilo(ort: ModuleType) -> None:
     ort.InferenceSession = SesionDeUnHilo
 
 
+def _barras_escapadas_en_tablas(utils: ModuleType) -> None:
+    """Hace que una `|` dentro de una celda no parta la fila de la tabla.
+
+    PyMuPDF4LLM escribe cada celda tal cual entre `|` (`utils.table_to_markdown`). Se cambia
+    por una función que marca las barras de las celdas con `_BARRA_EN_CELDA`, y la limpieza las
+    escribe como `\\|`. Solo afecta a este proceso."""
+    original = utils.table_to_markdown
+    if getattr(original, "_navaja_barras", False):
+        return
+
+    def tabla_con_barras_marcadas(celdas: list[list[str | None]]) -> str:
+        return original(
+            [
+                [None if celda is None else celda.replace("|", _BARRA_EN_CELDA) for celda in fila]
+                for fila in celdas
+            ]
+        )
+
+    tabla_con_barras_marcadas._navaja_barras = True  # type: ignore[attr-defined]
+    utils.table_to_markdown = tabla_con_barras_marcadas
+
+
 def _cargar_motor() -> tuple[ModuleType, ModuleType]:
     """Importa y prepara PyMuPDF y PyMuPDF4LLM con la maquetación. Devuelve `(pymupdf,
     document_layout)`.
@@ -225,8 +280,9 @@ def _cargar_motor() -> tuple[ModuleType, ModuleType]:
     pymupdf.TOOLS.mupdf_display_warnings(False)
 
     import pymupdf4llm
-    from pymupdf4llm.helpers import document_layout
+    from pymupdf4llm.helpers import document_layout, utils
 
+    _barras_escapadas_en_tablas(utils)
     pymupdf4llm.use_layout(True)
     # Crea el modelo (y sus sesiones de un hilo) aquí, no a mitad de la primera página.
     import pymupdf.layout  # noqa: F401
@@ -250,24 +306,83 @@ def _abrir(pymupdf: ModuleType, entrada: Path) -> Any:
 
 def _comprobar_documento(documento: Any, paginas_maximas: int) -> None:
     """Lo que la validación común ya miró con qpdf, otra vez con lo que ve MuPDF, y el tamaño
-    de las páginas."""
+    de las páginas.
+
+    Si MuPDF no puede contar o cargar las páginas (por ejemplo, un `/Count` que no coincide con
+    las páginas que hay, que qpdf repara contando los hijos), es un PDF dañado."""
     codigo: CodigoError | None = None
-    if documento.needs_pass or documento.is_encrypted:
-        codigo = "pdf-protegido"
-    elif not documento.is_pdf:
+    try:
+        if documento.needs_pass or documento.is_encrypted:
+            codigo = "pdf-protegido"
+        elif not documento.is_pdf:
+            codigo = "pdf-danado"
+        elif documento.page_count < 1:
+            codigo = "sin-paginas"
+        elif documento.page_count > paginas_maximas:
+            codigo = "demasiadas-paginas"
+        else:
+            for numero in range(documento.page_count):
+                rect = documento.load_page(numero).rect
+                if rect.width * rect.height > MAXIMO_PUNTOS_PAGINA:
+                    codigo = "desconocido"
+                    break
+    except Exception:
+        # El mensaje puede llevar trozos del PDF: se convierte en código fuera del `except`.
         codigo = "pdf-danado"
-    elif documento.page_count < 1:
-        codigo = "sin-paginas"
-    elif documento.page_count > paginas_maximas:
-        codigo = "demasiadas-paginas"
-    else:
-        for numero in range(documento.page_count):
-            rect = documento.load_page(numero).rect
-            if rect.width * rect.height > MAXIMO_PUNTOS_PAGINA:
-                codigo = "desconocido"
-                break
     if codigo is not None:
         raise ErrorHerramienta(codigo)
+
+
+def _texto_horizontal(pagina: Any) -> bool:
+    """Si la mayor parte del texto de la página va en horizontal sin contar su giro."""
+    horizontal = otro = 0
+    # Sin `flags`: sin imágenes, que habría que descomprimir.
+    for bloque in pagina.get_text("dict", flags=0)["blocks"]:
+        for linea in bloque.get("lines", ()):
+            letras = sum(len(tramo["text"].strip()) for tramo in linea["spans"])
+            if linea["dir"][0] > 0.9:
+                horizontal += letras
+            else:
+                otro += letras
+    return horizontal > otro
+
+
+def _enderezar_paginas(documento: Any) -> dict[int, int]:
+    """Quita el giro de las páginas giradas cuyo texto es horizontal sin girar (ver el
+    principio del módulo). Devuelve el giro que tenía cada una, para pintar sus imágenes como se
+    ven."""
+    giros: dict[int, int] = {}
+    for numero in range(documento.page_count):
+        pagina = documento.load_page(numero)
+        giro = pagina.rotation
+        if giro and _texto_horizontal(pagina):
+            pagina.set_rotation(0)
+            giros[numero] = giro
+    return giros
+
+
+def _texto_de_caja(caja: Any) -> str:
+    return " ".join(
+        tramo.get("text", "") for linea in caja.textlines or () for tramo in linea["spans"]
+    )
+
+
+def _quitar_cabeceras_repetidas(analizado: Any) -> None:
+    """Deja cada cabecera o pie de página la primera vez que sale y quita las siguientes con el
+    mismo texto (sin distinguir mayúsculas, espacios ni cifras)."""
+    vistas: set[str] = set()
+    for pagina in analizado.pages:
+        quedan = []
+        for caja in pagina.boxes:
+            if caja.boxclass in _CLASES_DE_CABECERA:
+                texto = _CIFRAS.sub("0", _texto_de_caja(caja))
+                clave = _ESPACIOS.sub(" ", texto).strip().lower()
+                if clave in vistas:
+                    continue
+                if clave:
+                    vistas.add(clave)
+            quedan.append(caja)
+        pagina.boxes = quedan
 
 
 class _Imagenes:
@@ -280,25 +395,38 @@ class _Imagenes:
         self.cantidad = 0
         self.bytes = 0
         self.omitidas = False
+        self.rutas: set[str] = set()
         self._por_huella: dict[bytes, str] = {}
+        self._claves: set[object] = set()
 
-    def anadir(self, png: bytes) -> str | None:
+    def llena(self) -> bool:
+        """Si ya no cabe ninguna imagen nueva."""
+        return self.cantidad >= MAXIMO_IMAGENES or self.bytes >= MAXIMO_BYTES_IMAGENES
+
+    def parece_guardada(self, clave: object) -> bool:
+        """Si una zona con esta clave (las imágenes del PDF que tiene y su tamaño) ya se ha
+        guardado: puede ser la misma imagen, que no cuenta para los topes."""
+        return clave is not None and clave in self._claves
+
+    def anadir(self, png: bytes, clave: object = None) -> str | None:
         """Guarda la imagen y devuelve su ruta relativa, o `None` si no cabe en los topes."""
         huella = hashlib.sha256(png).digest()
-        repetida = self._por_huella.get(huella)
-        if repetida is not None:
-            return repetida
-        if self.cantidad >= MAXIMO_IMAGENES or self.bytes + len(png) > MAXIMO_BYTES_IMAGENES:
-            self.omitidas = True
-            return None
-        if self.zip is None:
-            self.zip = zipfile.ZipFile(self.parcial, "w")
-        self.cantidad += 1
-        ruta = f"{CARPETA_IMAGENES}/imagen-{self.cantidad:03d}.png"
-        # PNG ya va comprimido: se guarda tal cual.
-        self.zip.writestr(_entrada_zip(ruta), png, compress_type=zipfile.ZIP_STORED)
-        self.bytes += len(png)
-        self._por_huella[huella] = ruta
+        ruta = self._por_huella.get(huella)
+        if ruta is None:
+            if self.llena() or self.bytes + len(png) > MAXIMO_BYTES_IMAGENES:
+                self.omitidas = True
+                return None
+            if self.zip is None:
+                self.zip = zipfile.ZipFile(self.parcial, "w")
+            self.cantidad += 1
+            ruta = f"{CARPETA_IMAGENES}/imagen-{self.cantidad:03d}.png"
+            # PNG ya va comprimido: se guarda tal cual.
+            self.zip.writestr(_entrada_zip(ruta), png, compress_type=zipfile.ZIP_STORED)
+            self.bytes += len(png)
+            self._por_huella[huella] = ruta
+            self.rutas.add(ruta)
+        if clave is not None:
+            self._claves.add(clave)
         return ruta
 
     def cerrar(self) -> None:
@@ -319,29 +447,51 @@ def _de_un_color(muestras: bytes, componentes: int) -> bool:
     return primero * (len(muestras) // componentes) == muestras
 
 
-def _pintar(pymupdf: ModuleType, pagina: Any, zona: Any) -> bytes | None:
+def _pintar(pymupdf: ModuleType, pagina: Any, zona: Any, giro: int = 0) -> bytes | None:
     """La zona de la página en PNG, a `DPI_IMAGENES` como mucho y sin pasar de
-    `MAXIMO_PIXELES_IMAGEN`; `None` si sale de un solo color (nada que ver)."""
+    `MAXIMO_PIXELES_IMAGEN`, girada `giro` grados (como se ve la página); `None` si sale de un
+    solo color (nada que ver)."""
     escala = DPI_IMAGENES / 72
     pixeles = zona.width * zona.height * escala**2
     if pixeles > MAXIMO_PIXELES_IMAGEN:
         escala *= math.sqrt(MAXIMO_PIXELES_IMAGEN / pixeles)
     # Con una matriz y no con `dpi`, que solo admite enteros.
-    imagen = pagina.get_pixmap(
-        matrix=pymupdf.Matrix(escala, escala), clip=zona, alpha=False, colorspace=pymupdf.csRGB
-    )
+    matriz = pymupdf.Matrix(escala, escala).prerotate(giro)
+    imagen = pagina.get_pixmap(matrix=matriz, clip=zona, alpha=False, colorspace=pymupdf.csRGB)
     if imagen.width < 1 or imagen.height < 1 or _de_un_color(imagen.samples, imagen.n):
         return None
     return imagen.tobytes("png")
 
 
+def _clave_de_zona(zona: Any, imagenes_de_pagina: list[dict[str, Any]]) -> object:
+    """Las imágenes del PDF que caen en la zona y su tamaño, o `None` si no tiene ninguna (un
+    dibujo: no se puede saber si es igual a otro sin pintarlo)."""
+    referencias = tuple(
+        sorted(
+            imagen["xref"]
+            for imagen in imagenes_de_pagina
+            if imagen.get("xref") and zona.intersects(imagen["bbox"])
+        )
+    )
+    if not referencias:
+        return None
+    return (round(zona.width), round(zona.height), referencias)
+
+
 def _extraer_imagenes(
-    pymupdf: ModuleType, documento: Any, analizado: Any, imagenes: _Imagenes, fin: float
+    pymupdf: ModuleType,
+    documento: Any,
+    analizado: Any,
+    imagenes: _Imagenes,
+    fin: float,
+    giros: dict[int, int],
 ) -> None:
     """Pinta cada zona de imagen que merezca la pena y le pone su ruta (`caja.image`), que
     `to_markdown` escribe como `![](ruta)`. Las que no se guardan quedan sin ruta."""
     for pagina_analizada in analizado.pages:
+        numero = pagina_analizada.page_number - 1
         pagina = None
+        imagenes_de_pagina: list[dict[str, Any]] | None = None
         for caja in pagina_analizada.boxes:
             if caja.boxclass not in _CLASES_DE_IMAGEN:
                 continue
@@ -350,25 +500,59 @@ def _extraer_imagenes(
                 continue
             _comprobar_reloj(fin)
             if pagina is None:
-                pagina = documento.load_page(pagina_analizada.page_number - 1)
+                pagina = documento.load_page(numero)
             zona = pymupdf.Rect(caja.x0, caja.y0, caja.x1, caja.y1) & pagina.rect
             if zona.width < MINIMO_LADO_PT or zona.height < MINIMO_LADO_PT:
                 continue
+            clave = None
             try:
-                png = _pintar(pymupdf, pagina, zona)
+                if imagenes_de_pagina is None:
+                    # Sin `hashes`: no descomprime las imágenes.
+                    imagenes_de_pagina = pagina.get_image_info(xrefs=True)
+                clave = _clave_de_zona(zona, imagenes_de_pagina)
+            except Exception:
+                imagenes_de_pagina = []
+            if imagenes.llena() and not imagenes.parece_guardada(clave):
+                # Con los topes llenos no se pinta: no se guardaría.
+                imagenes.omitidas = True
+                continue
+            try:
+                png = _pintar(pymupdf, pagina, zona, giros.get(numero, 0))
             except Exception:
                 # Una imagen que no se puede pintar (enorme, rota o sin memoria) se deja fuera.
                 imagenes.omitidas = True
                 continue
             if png is not None:
-                caja.image = imagenes.anadir(png)
+                caja.image = imagenes.anadir(png, clave)
 
 
-def _limpiar_markdown(texto: str) -> bytes:
-    """Sin más de una línea en blanco seguida y con un salto de línea al final. Nunca vacío:
-    la web no acepta un resultado de 0 bytes."""
-    texto = _LINEAS_EN_BLANCO.sub("\n\n", texto.replace("\r\n", "\n")).strip()
-    return (texto + "\n").encode("utf-8")
+def _neutralizar(linea: str) -> str:
+    """El texto de una línea sin Markdown ni HTML activos (ver el principio del módulo)."""
+    linea = linea.replace("\\", "\\\\").replace("[", "\\[")
+    trozos = []
+    ultimo = 0
+    for etiqueta in _ETIQUETA_PERMITIDA.finditer(linea):
+        trozos.append(linea[ultimo : etiqueta.start()].replace("<", "&lt;"))
+        trozos.append(etiqueta.group())
+        ultimo = etiqueta.end()
+    trozos.append(linea[ultimo:].replace("<", "&lt;"))
+    return "".join(trozos).replace(_BARRA_EN_CELDA, "\\|")
+
+
+def _limpiar_markdown(texto: str, rutas_de_imagenes: Iterable[str] = ()) -> bytes:
+    """Neutraliza el marcado que venga del PDF, deja como mucho una línea en blanco seguida y
+    termina con un salto de línea. Nunca vacío: la web no acepta un resultado de 0 bytes.
+
+    Solo quedan activas las líneas de imagen que ha escrito esta herramienta (`![](ruta)`, con
+    una ruta de `rutas_de_imagenes`)."""
+    nuestras = {f"![]({ruta})" for ruta in rutas_de_imagenes}
+    lineas = []
+    for linea in texto.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if linea.strip() in _MARCAS_DE_TEXTO_EN_IMAGEN:
+            continue
+        lineas.append(linea if linea in nuestras else _neutralizar(linea))
+    limpio = _LINEAS_EN_BLANCO.sub("\n\n", "\n".join(lineas)).strip()
+    return (limpio + "\n").encode("utf-8", errors="replace")
 
 
 def _convertir(entrada: Path, carpeta: Path, paginas_maximas: int, fin: float) -> Resultado:
@@ -377,8 +561,10 @@ def _convertir(entrada: Path, carpeta: Path, paginas_maximas: int, fin: float) -
         return _convertir_y_guardar(entrada, carpeta, paginas_maximas, fin, imagenes)
     finally:
         # Si falla a medias, el `.zip` se cierra antes de borrarlo (en Windows, abierto no se
-        # puede borrar). Cerrarlo dos veces no hace nada.
-        imagenes.cerrar()
+        # puede borrar). Cerrarlo dos veces no hace nada. Un fallo al cerrar no tapa el código
+        # del fallo de verdad (por ejemplo, `tiempo-agotado`).
+        with contextlib.suppress(Exception):
+            imagenes.cerrar()
 
 
 def _convertir_y_guardar(
@@ -389,6 +575,7 @@ def _convertir_y_guardar(
     documento = _abrir(pymupdf, entrada)
     try:
         _comprobar_documento(documento, paginas_maximas)
+        giros = _enderezar_paginas(documento)
         analizado = document_layout.parse_document(
             documento,
             use_ocr=False,
@@ -398,14 +585,14 @@ def _convertir_y_guardar(
             show_progress=False,
         )
         _comprobar_reloj(fin)
-        _extraer_imagenes(pymupdf, documento, analizado, imagenes, fin)
+        _quitar_cabeceras_repetidas(analizado)
+        _extraer_imagenes(pymupdf, documento, analizado, imagenes, fin, giros)
         _comprobar_reloj(fin)
-        # Sin las cabeceras ni los pies de página, que se repetirían en cada página.
-        texto = analizado.to_markdown(header=False, footer=False, show_progress=False)
+        texto = analizado.to_markdown(header=True, footer=True, show_progress=False)
     finally:
         documento.close()
         pymupdf.TOOLS.reset_mupdf_warnings()
-    markdown = _limpiar_markdown(texto)
+    markdown = _limpiar_markdown(texto, imagenes.rutas)
     if len(markdown) > MAXIMO_BYTES_MARKDOWN:
         raise ErrorHerramienta("desconocido")
     aviso: Aviso | None = "imagenes-omitidas" if imagenes.omitidas else None

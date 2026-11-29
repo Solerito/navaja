@@ -56,6 +56,10 @@ updates:
 
   # Dependencias de la API (`uv.lock`), con el mismo criterio. Ruff va aparte:
   # sigue en 0.x y un menor cambia reglas o formato, y bloquearía a las demás.
+  # PyMuPDF, PyMuPDF4LLM y pymupdf-layout (PDF a Markdown) van juntos en su
+  # propio pull request: PyMuPDF4LLM exige la misma versión exacta de PyMuPDF,
+  # y la herramienta usa partes internas que pueden cambiar. onnxruntime, en el
+  # suyo: la herramienta cambia cómo crea sus sesiones.
   - package-ecosystem: uv
     directory: /apps/api
     schedule:
@@ -63,6 +67,8 @@ updates:
     groups:
       menores:
         update-types: [minor, patch]
-        exclude-patterns: [ruff]
+        exclude-patterns: [ruff, pymupdf, pymupdf4llm, pymupdf-layout, onnxruntime]
+      pymupdf:
+        patterns: [pymupdf, pymupdf4llm, pymupdf-layout]
     cooldown:
       default-days: 7

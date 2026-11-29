@@ -234,7 +234,7 @@ export const textos = {
     "pdf-a-markdown": {
       /** Lo que conviene saber antes de subir; `paginas` es el máximo de la ficha. */
       antesDeSubir: (paginas: number) =>
-        `No admite PDF protegidos con contraseña o con restricciones (de impresión, copia o edición) ni de más de ${paginas} páginas. Descargarás un archivo .md; si el PDF tiene imágenes, un .zip con el .md y una carpeta con las imágenes.`,
+        `No admite PDF protegidos con contraseña o con restricciones (de impresión, copia o edición) ni de más de ${paginas} páginas. Descargarás un archivo .md o, si se extraen imágenes, un .zip con el .md y una carpeta con las imágenes.`,
     },
   },
   errores: {

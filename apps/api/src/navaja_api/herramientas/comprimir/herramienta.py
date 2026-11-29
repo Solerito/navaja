@@ -48,7 +48,7 @@ from navaja_api.herramientas.contrato import (
     Limites,
     Resultado,
 )
-from navaja_api.herramientas.plazo import tiempo_restante
+from navaja_api.herramientas.plazo import MARGEN_S, plazo_con_margen
 from navaja_api.seguridad.validacion import CABECERA_PDF, abrir_pdf
 
 Nivel = Literal["baja", "media", "alta"]
@@ -58,7 +58,7 @@ AJUSTES: dict[Nivel, str] = {"baja": "/printer", "media": "/ebook", "alta": "/sc
 PROGRAMA = "gs"
 # Ghostscript para este margen antes de que se acabe el tiempo del trabajo, que es el que
 # manda: así la herramienta borra la salida a medias y responde `tiempo-agotado` ella misma.
-MARGEN_TIEMPO_S = 10
+MARGEN_TIEMPO_S = MARGEN_S
 # Código de salida de un programa matado por SIGXFSZ (25 en Linux; Windows no tiene la señal).
 _MUERTO_POR_TAMANO = -getattr(signal, "SIGXFSZ", 25)
 # Nombres fijos en la carpeta del trabajo; la descarga lleva el nombre sugerido.
@@ -79,8 +79,7 @@ class Opciones(BaseModel):
 def tiempo_maximo_s() -> float:
     """Tope para Ghostscript: lo que le queda al trabajo menos un margen (o la mitad, si queda
     poco)."""
-    restante = tiempo_restante()
-    return max(restante - MARGEN_TIEMPO_S, restante / 2)
+    return plazo_con_margen(MARGEN_TIEMPO_S)
 
 
 def _entorno(carpeta: Path) -> dict[str, str]:

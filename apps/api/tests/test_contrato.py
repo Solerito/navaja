@@ -23,12 +23,9 @@ from navaja_api.herramientas.contrato import (
     ejecutar_herramienta,
 )
 from navaja_api.herramientas.registro import HERRAMIENTAS
+from navaja_api.trabajos.gestor import MARGEN_DESCARGA_S
 
 CrearPdf = Callable[..., Path]
-
-# Lo que queda, como poco, para descargar el resultado de un trabajo que acaba en su tiempo
-# máximo justo al salir de la cola.
-CADUCIDAD_MARGEN_S = 60
 
 herramientas = pytest.mark.parametrize(
     "herramienta", list(HERRAMIENTAS.values()), ids=list(HERRAMIENTAS.keys())
@@ -248,10 +245,12 @@ def test_el_tiempo_maximo_de_la_ficha_es_opcional() -> None:
 
 @herramientas
 def test_el_tiempo_de_cada_herramienta_cabe_en_la_caducidad(herramienta: Herramienta[Any]) -> None:
-    """Un trabajo que tardara más que la caducidad se borraría siempre antes de terminar."""
+    """Un trabajo de la herramienta, con la cola vacía, termina y deja tiempo para descargarlo
+    antes de caducar: si no, `GestorTrabajos.reservar` lo rechazaría siempre con `cola-llena`.
+    La espera detrás de otros trabajos la mira `reservar` con cada subida."""
     tiempo = herramienta.ficha.limites.tiempo_maximo_s
     if tiempo is not None:
-        assert tiempo + CADUCIDAD_MARGEN_S <= CADUCIDAD_S_POR_DEFECTO
+        assert tiempo + MARGEN_DESCARGA_S <= CADUCIDAD_S_POR_DEFECTO
 
 
 @pytest.mark.parametrize("tamano", [400, 1000, 1001, 99_999, 100_000, 100_001])

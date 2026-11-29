@@ -55,5 +55,7 @@ class Trabajo:
     """Fracción entre 0 y 1 si la herramienta la da; hoy ninguna la da."""
     resultado: Resultado | None = None
     duracion_s: float | None = None
+    iniciado: float | None = None
+    """Cuándo empezó a procesarse (reloj de la cola); `None` mientras espera."""
     cancelado: bool = False
     descargado: bool = False

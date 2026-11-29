@@ -28,10 +28,11 @@ class PdfAMarkdown:
         id="pdf-a-markdown",
         donde="servidor",
         entrada=Entrada(minimo_archivos=1, maximo_archivos=1),
-        # 240 s y no los 120 del servidor: con un hilo, el modelo de maquetación tarda medio
-        # segundo largo por página de texto denso, y 300 páginas no caben en 120 s.
+        # 150 páginas y 240 s, no los 120 del servidor: con un hilo, el modelo de maquetación
+        # tarda entre 0,4 s (página en blanco) y algo más de 1 s por página de texto denso
+        # (300 páginas densas, unos 229 s).
         limites=Limites(
-            tamano_maximo_bytes=50 * 1024 * 1024, paginas_maximas=300, tiempo_maximo_s=240
+            tamano_maximo_bytes=50 * 1024 * 1024, paginas_maximas=150, tiempo_maximo_s=240
         ),
     )
     tipo_opciones = Opciones
