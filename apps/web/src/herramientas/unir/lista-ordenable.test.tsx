@@ -47,7 +47,13 @@ async function conTresArchivos() {
     screen.getByLabelText(/^Elige/),
     NOMBRES.map((nombre) => crearPdfDePrueba({ nombre })),
   );
-  await screen.findByRole("heading", { name: textos.orden.titulo });
+  // La primera carga del `lazy()` puede pasar de 1 s con toda la batería en
+  // marcha (tras el build de `npm run verificar`).
+  await screen.findByRole(
+    "heading",
+    { name: textos.orden.titulo },
+    { timeout: 5000 },
+  );
   return { usuario, vista };
 }
 

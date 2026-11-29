@@ -22,7 +22,10 @@ Se cierra cuando: `docker compose up` levanta los tres contenedores sanos, la we
 | N.º | Tarea | Horas | Estado |
 |---|---|---|---|
 | 07 | Unir en el navegador dentro de un worker, con miniaturas y reordenar arrastrando (también táctil) | 7 | fusionada (#11) |
-| 08 | Errores claros (PDF protegido, archivo roto, demasiado grande para el móvil) y pruebas | 4 | en revisión |
+| 08 | Errores claros (PDF protegido, archivo roto, demasiado grande para el móvil) y pruebas | 4 | fusionada (#12) |
+| 08b | Unir rechaza cualquier PDF cifrado, como el servidor | 2 | en revisión |
+
+La 08b sale de una decisión del 2026-11-29: unir rechaza con `pdf-protegido` cualquier PDF cifrado, también si solo tiene contraseña de propietario (restricciones de imprimir, copiar o editar), igual que el servidor, y ya no descifra en el navegador. Ver las decisiones [0004](decisiones/0004-unir-con-cantoo-pdf-lib.md) y [0007](decisiones/0007-rechazar-cualquier-pdf-cifrado.md).
 
 ## Fase 1b: comprimir
 
@@ -73,7 +76,6 @@ Antes de publicar: informe del guardián sin hallazgos graves; un `.exe` renombr
 ## Abierto
 
 Decisión pendiente de Unai:
-- Unir y el servidor tratan distinto los PDF cifrados solo con contraseña de propietario (se abren sin pedir nada, pero con restricciones de imprimir, copiar o editar). Unir (tarea 08, [decisión 0004](decisiones/0004-unir-con-cantoo-pdf-lib.md)) los abre con la contraseña vacía y los une, y el resultado sale sin cifrar ni restricciones; el servidor (tarea 11, [decisión 0007](decisiones/0007-rechazar-cualquier-pdf-cifrado.md)) los rechaza con `pdf-protegido` porque al reescribirlos se perderían. Las dos decisiones se tomaron por separado. Decidir si se igualan y hacia qué lado.
 - Cambiar `httpx` por `httpx2` en las dependencias de desarrollo de la API. El cliente de pruebas de Starlette avisa de que `httpx` está obsoleto; `httpx2` es su sucesor oficial.
 - Declarar o no `pydantic` como dependencia directa en `apps/api/pyproject.toml`. El código la usa directamente, pero hoy solo llega a través de FastAPI.
 - Exigir o no una ABI mínima de Landlock en producción (4, para cerrar TCP, o 6, para cerrar también las señales). Hoy la API arranca con cualquier ABI y avisa al arrancar de lo que falta; el kernel recomendado es 6.12 o posterior (ABI 6).
@@ -111,7 +113,6 @@ Para cerrar la tarea 07 (a mano, en un navegador real; las pruebas automáticas 
 Para cerrar la tarea 08 (a mano, en un navegador real; las pruebas corren en Node y happy-dom):
 - Errores de memoria de verdad en Chrome, Safari y Firefox, con archivos grandes en un móvil: que salga «sin memoria» y no «algo ha fallado», también cuando muere el worker.
 - El aviso de memoria en móviles reales: `navigator.deviceMemory` en Chrome para Android y `pointer: coarse` en Safari y Firefox de móvil.
-- Que un PDF cifrado con AES-256 (solo de propietario) se una en el navegador. En Node, pdf-lib calcula la clave (algoritmo 2.B) con el `crypto` de Node; en el navegador va por su propio código JavaScript, que las pruebas no recorren.
 - Con un lector de pantalla real: que lea el mensaje de error con el nombre del archivo, y el aviso de memoria al aparecer.
 
 Para la tarea 11 (validación) y la fase 2 (herramientas de servidor):
@@ -119,6 +120,7 @@ Para la tarea 11 (validación) y la fase 2 (herramientas de servidor):
 - Queda de la tarea 11:
   - La bitácora sigue escribiendo las páginas como `-`: se cuentan en el proceso del trabajo, que no las devuelve al servidor.
   - Un PDF con un cifrado que qpdf no conoce (por ejemplo, con certificado, `/Adobe.PubSec`) sale como `pdf-danado`, no como `pdf-protegido`.
+  - Los casos de `/Encrypt` que solo ve unir (una revisión que quita el cifrado, un objeto con forma de diccionario de cifrado sin trailer que lo nombre) dan `pdf-protegido` en la web y el servidor puede aceptarlos (por ejemplo, para comprimir), porque mira el trailer más reciente con qpdf (ver la [decisión 0004](decisiones/0004-unir-con-cantoo-pdf-lib.md)).
   - `firma-invalidada` solo mira `/Perms`, `SigFlags` y el árbol de campos del formulario (`/AcroForm` → `/Fields`). Una firma cuyo widget solo está en las anotaciones de una página (`/Annots`), sin colgar de `/Fields`, no se detecta y el comprimido sale sin aviso.
   - `comprimir` abre la entrada dos veces con pikepdf: una en la validación común y otra para contar sus páginas y buscar la firma. Se podría pasar a la herramienta lo que ya ha leído la validación.
   - pikepdf trae Pillow y lxml como dependencias: más parsers en C dentro de la imagen, aunque Navaja no los usa directamente y los PDF solo se abren dentro del proceso aislado. Dependabot no vigila hoy las dependencias de uv (ver «Para después de la tarea 06»): conviene añadirlo para recibir sus parches de seguridad.

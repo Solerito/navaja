@@ -19,10 +19,11 @@ export type CodigoError =
   /** Entre todos los archivos hay más páginas de las que admite la herramienta. */
   | "demasiadas-paginas"
   /**
-   * Está cifrado. En el navegador (unir), cuando pide contraseña para abrirse o usa
-   * un cifrado que no se puede leer sin ella. En el servidor, de cualquier forma:
-   * también solo con contraseña de propietario (restricciones de impresión o copia),
-   * que al reescribirlo se perderían.
+   * Está cifrado, de cualquier forma: con contraseña para abrirlo o
+   * solo con contraseña de propietario (restricciones de impresión, copia o edición),
+   * que al reescribirlo se perderían. Igual en el navegador (unir) y en el servidor,
+   * salvo un cifrado que qpdf no conoce (con certificado): unir da `pdf-protegido` y el
+   * servidor, `pdf-danado` (ver la decisión 0007).
    */
   | "pdf-protegido"
   /** Dañado, o no es un PDF aunque empiece por `%PDF-`. */

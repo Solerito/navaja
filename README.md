@@ -6,7 +6,7 @@ Caja de herramientas de PDF: una web en español y sin cuentas donde subes un PD
 
 En construcción. Están montados la base del proyecto, el sistema de trabajos del servidor (cola, archivos temporales en memoria y borrado automático) y dos herramientas:
 
-- Unir PDF, entera en el navegador: los archivos no salen de tu equipo y se ordenan con miniaturas, arrastrando (también en pantallas táctiles) o con flechas.
+- Unir PDF, entera en el navegador: los archivos no salen de tu equipo y se ordenan con miniaturas, arrastrando (también en pantallas táctiles) o con flechas. Si un archivo está dañado o protegido (también si solo tiene restricciones, como en el servidor), dice cuál es; y avisa antes de empezar si el total puede no caber en la memoria del equipo.
 - Comprimir, en el servidor con Ghostscript y en tres niveles; devuelve el original si no consigue reducirlo. Cada trabajo se procesa aislado de los demás ([por qué así](docs/decisiones/0006-aislar-los-trabajos-con-landlock-y-seccomp.md)). Antes de comprimir, el servidor comprueba que el PDF se puede leer, que no está protegido, ni siquiera solo con restricciones ([por qué](docs/decisiones/0007-rechazar-cualquier-pdf-cifrado.md)), y que no pasa de 300 páginas; si el PDF tenía una firma digital, avisa de que en el comprimido ya no vale.
 
 La siguiente prevista es convertir PDF a Markdown. El avance está en [`docs/tareas.md`](docs/tareas.md) y el diseño en [`docs/arquitectura.md`](docs/arquitectura.md).

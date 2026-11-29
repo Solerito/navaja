@@ -25,25 +25,33 @@ describe("textos en español", () => {
   });
 
   it("pdf-protegido dice que también se rechazan los PDF con restricciones", () => {
-    // El servidor rechaza cualquier cifrado, también el que solo pone restricciones y se abre
-    // sin contraseña; el consejo no puede depender de «Imprimir», que puede estar restringido.
+    // Unir y el servidor rechazan cualquier cifrado, también el que solo pone restricciones y
+    // se abre sin contraseña; el consejo no puede depender de «Imprimir», que puede estar
+    // restringido.
     const restricciones = "con restricciones (de impresión, copia o edición)";
-    expect(textos.errores["pdf-protegido"]).toContain(restricciones);
-    expect(textos.opciones.comprimir.antesDeSubir(300)).toContain(
-      restricciones,
-    );
-    expect(textos.errores["pdf-protegido"]).not.toContain("Imprimir");
-    expect(textos.erroresDeArchivo["pdf-protegido"]("a.pdf")).not.toContain(
-      "Imprimir",
+    const textosProtegido = [
+      textos.errores["pdf-protegido"],
+      textos.erroresDeArchivo["pdf-protegido"]("a.pdf"),
+      textos.erroresDeArchivo["pdf-protegido"]("a.pdf", 2),
+      textos.opciones.comprimir.antesDeSubir(300),
+      textos.opciones.unir.antesDeUnir,
+    ];
+    for (const texto of textosProtegido) {
+      expect(texto).toContain(restricciones);
+      expect(texto).not.toContain("Imprimir");
+    }
+  });
+
+  it("el error de archivo protegido (de unir) también cubre el cifrado con certificado", () => {
+    // Unir da `pdf-protegido` con cualquier manejador de cifrado, también con
+    // certificado (`/Adobe.PubSec`), que no lleva contraseña ni restricciones.
+    expect(textos.erroresDeArchivo["pdf-protegido"]("a.pdf")).toContain(
+      "o con certificado",
     );
   });
 
-  it("el error de archivo protegido no da por hecho que haya contraseña", () => {
-    // Unir también da `pdf-protegido` con un cifrado sin contraseña que no sabe
-    // leer: con certificado, o con filtros distintos para streams y cadenas.
-    expect(textos.erroresDeArchivo["pdf-protegido"]("a.pdf")).toContain(
-      "o de una forma que no se puede abrir aquí",
-    );
+  it("unir ya no promete que los PDF con restricciones se unen", () => {
+    expect(textos.herramientas.unir.descripcion).not.toMatch(/restricci/i);
   });
 
   it("no hay ninguna cadena vacía ni con espacios sobrantes", () => {
