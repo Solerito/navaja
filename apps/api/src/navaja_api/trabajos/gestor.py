@@ -6,6 +6,15 @@ diccionarios no necesitan cerrojos.
 Lleva además un presupuesto de bytes para que la carpeta de trabajos (un tmpfs de tamaño fijo)
 no se llene: cada subida aparta el tamaño máximo al empezar, se ajusta a lo recibido al acabar,
 suma el resultado al terminar y lo devuelve todo al borrarse.
+
+Y no admite un trabajo que caducaría antes de terminar: la caducidad cuenta desde la subida, y
+un trabajo espera a que acaben los que tiene delante en la cola. Si lo que queda por procesar
+(el tiempo máximo de cada trabajo en cola y lo que les queda a los que se procesan), repartido
+entre los trabajos simultáneos, más el tiempo máximo del nuevo, lo que ya lleva desde la subida y
+`MARGEN_DESCARGA_S` pasa de la caducidad, se rechaza con `cola-llena`. Se mira al empezar la
+subida y otra vez al terminarla (`encolar`), ya con lo que ha tardado: la cola ordena por el
+final de la subida, así que las otras subidas en curso no cuentan (unas subidas lentas no
+bloquean a las demás herramientas), y la que acabe antes pasa delante.
 """
 
 import asyncio
@@ -41,6 +50,8 @@ from navaja_api.trabajos.proceso import ejecutar_trabajo
 
 # Nombre fijo y generado por el servidor: el del usuario ni siquiera llega.
 NOMBRE_ENTRADA = "entrada.pdf"
+# Lo que se deja, como poco, para descargar el resultado antes de que caduque.
+MARGEN_DESCARGA_S = 60
 
 
 class ReservaCaducada(Exception):
@@ -160,15 +171,49 @@ class GestorTrabajos:
         """Las subidas en curso cuentan como trabajos de la cola."""
         return self._cola.ocupados() + len(self._reservas) < self.config.capacidad_cola
 
-    def reservar(self, limite_bytes: int) -> tuple[str, Path]:
-        """Aparta sitio para una subida de hasta `limite_bytes` y crea su carpeta.
+    def tiempo_maximo_s(self, tiempo_de_la_ficha: float | None) -> float:
+        """El tiempo máximo de un trabajo: el de la ficha si lo pone; si no, el del servidor
+        (como `ColaEnMemoria.tiempo_maximo_s`)."""
+        return self.config.tiempo_maximo_s if tiempo_de_la_ficha is None else tiempo_de_la_ficha
 
-        Lanza `ColaLlena` si no cabe en la cola o en el presupuesto, y `OSError` si no se puede
-        crear la carpeta. Devuelve el id y la ruta de la entrada.
+    def segundos_pendientes(self) -> float:
+        """Lo que, como mucho, queda por procesar en la cola: el tiempo máximo de cada trabajo
+        en cola y lo que les queda a los que se están procesando. Las subidas en curso no
+        cuentan: entran en la cola al terminar."""
+        ahora = self._reloj()
+        pendientes = 0.0
+        for trabajo in self._trabajos.values():
+            if trabajo.cancelado or trabajo.estado not in ("en-cola", "procesando"):
+                continue
+            tiempo = self.tiempo_maximo_s(trabajo.tiempo_maximo_s)
+            if trabajo.estado == "procesando" and trabajo.iniciado is not None:
+                tiempo = max(tiempo - (ahora - trabajo.iniciado), 0.0)
+            pendientes += tiempo
+        return pendientes
+
+    def caduca_antes_de_terminar(self, tiempo_maximo_s: float, transcurrido_s: float = 0) -> bool:
+        """Si un trabajo de `tiempo_maximo_s` que ya lleva `transcurrido_s` desde que empezó su
+        subida podría caducar antes de terminar y de que dé tiempo a descargarlo, esperando
+        detrás de lo que hay en la cola."""
+        espera = self.segundos_pendientes() / self.config.simultaneos
+        total = transcurrido_s + espera + tiempo_maximo_s + MARGEN_DESCARGA_S
+        return total > self.config.caducidad_s
+
+    def reservar(
+        self, limite_bytes: int, tiempo_de_la_ficha: float | None = None
+    ) -> tuple[str, Path]:
+        """Aparta sitio para una subida de hasta `limite_bytes` y crea su carpeta.
+        `tiempo_de_la_ficha` es el tiempo máximo que pone la ficha de la herramienta, si lo pone.
+
+        Lanza `ColaLlena` si no cabe en la cola o en el presupuesto, o si el trabajo podría
+        caducar antes de terminar con lo que ya hay en la cola (`caduca_antes_de_terminar`), y
+        `OSError` si no se puede crear la carpeta. Devuelve el id y la ruta de la entrada.
         """
+        tiempo = self.tiempo_maximo_s(tiempo_de_la_ficha)
         if (
             not self.hay_sitio()
             or self.bytes_apartados + limite_bytes > self.config.presupuesto_bytes
+            or self.caduca_antes_de_terminar(tiempo)
         ):
             raise ColaLlena
         id_trabajo = nuevo_id()
@@ -198,11 +243,17 @@ class GestorTrabajos:
     ) -> Trabajo:
         """Convierte la reserva en un trabajo en cola.
 
-        Lanza `ReservaCaducada` si la reserva ya no existe y `ColaLlena` si no cabe.
+        Lanza `ReservaCaducada` si la reserva ya no existe y `ColaLlena` si no cabe: en la cola o
+        en el tiempo, porque con lo que ha tardado la subida y lo que tiene delante caducaría
+        antes de terminar (`caduca_antes_de_terminar`). Con `ColaLlena`, quien llama libera la
+        reserva (`liberar`).
         """
         creado = self._reservas.get(id_trabajo)
         if creado is None:
             raise ReservaCaducada
+        tiempo = self.tiempo_maximo_s(herramienta.ficha.limites.tiempo_maximo_s)
+        if self.caduca_antes_de_terminar(tiempo, self._reloj() - creado):
+            raise ColaLlena
         carpeta = self.base / id_trabajo
         trabajo = Trabajo(
             id=id_trabajo,
@@ -218,6 +269,7 @@ class GestorTrabajos:
             herramienta=herramienta.ficha.id,
             donde=herramienta.ficha.donde,
             tamano_bytes=tamano_bytes,
+            tiempo_maximo_s=herramienta.ficha.limites.tiempo_maximo_s,
         )
         # La reserva deja su hueco a la cola justo antes de ocuparlo el trabajo.
         del self._reservas[id_trabajo]

@@ -43,6 +43,9 @@ class Trabajo:
     herramienta: str = ""
     donde: Donde = "servidor"
     tamano_bytes: int = 0
+    tiempo_maximo_s: float | None = None
+    """El de la ficha de la herramienta, si lo pone; si no (`None`), la cola usa el del
+    servidor."""
     paginas: int | None = None
     """Hoy siempre `None` (la bitácora escribe `-`): las páginas se cuentan en el proceso del
     trabajo, que aún no se las devuelve al servidor."""
@@ -52,5 +55,7 @@ class Trabajo:
     """Fracción entre 0 y 1 si la herramienta la da; hoy ninguna la da."""
     resultado: Resultado | None = None
     duracion_s: float | None = None
+    iniciado: float | None = None
+    """Cuándo empezó a procesarse (reloj de la cola); `None` mientras espera."""
     cancelado: bool = False
     descargado: bool = False

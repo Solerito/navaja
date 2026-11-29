@@ -30,7 +30,7 @@ Caddy sustituye los errores 5xx de la web y sus propios errores (por ejemplo, un
 ## Herramientas como módulos
 
 Cada herramienta es una carpeta con la misma forma:
-- una ficha: id, nombre, dónde se ejecuta (navegador o servidor), qué archivos acepta y sus límites;
+- una ficha: id, nombre, dónde se ejecuta (navegador o servidor), qué archivos acepta y sus límites (tamaño, páginas y, en el servidor, si la herramienta lo necesita, su propio tiempo máximo);
 - sus opciones y, en la web, si tiene, el componente para elegirlas (`Opciones`);
 - una función `ejecutar(archivos, opciones) → archivo`.
 
@@ -50,7 +50,7 @@ Lo esencial del contrato:
 |---|---|---|
 | Unir y reordenar | Navegador | `@cantoo/pdf-lib` ([decisión 0004](decisiones/0004-unir-con-cantoo-pdf-lib.md)), pdf.js para las miniaturas y dnd-kit para ordenar |
 | Comprimir (3 niveles) | Servidor | Ghostscript |
-| PDF a Markdown, modo Rápido | Servidor | PyMuPDF4LLM |
+| PDF a Markdown, modo Rápido | Servidor | PyMuPDF4LLM 2.2 con el modelo de maquetación de PyMuPDF, que corre con onnxruntime ([decisión 0008](decisiones/0008-pdf-a-markdown-con-pymupdf4llm-dentro-del-proceso-aislado.md)) |
 | PDF a Markdown, modo Preciso | Servidor y proveedor de IA externo | API gratuita de NVIDIA, página a página; Gemini como reserva |
 
 Comprimir usa los ajustes de `pdfwrite` que trae Ghostscript, sin retocarlos, porque están probados en muchos PDF y se explican en una línea: `baja` es `/printer` (reduce las imágenes de más resolución a unos 300 ppp), `media` es `/ebook` (a unos 150 ppp; el nivel por defecto) y `alta` es `/screen` (a unos 72 ppp). Ghostscript va siempre con `-dSAFER`, `-dBATCH`, `-dNOPAUSE` y `-dQUIET`, por `subprocess` con una lista de argumentos, sin entrada, con la salida a `/dev/null`, con un entorno sin `GS_OPTIONS` y un tiempo máximo. Si lo comprimido pesa igual o más que el original, o no cabe en el tope de tamaño de archivo del trabajo (el kernel mata a Ghostscript con SIGXFSZ), se devuelve el original (`original.pdf`) con el aviso `original-devuelto`; si no, `comprimido.pdf`. También se devuelve el original si pikepdf no puede abrir lo comprimido o no tiene las mismas páginas que la entrada: Ghostscript repara como puede los PDF rotos y podría dejarse páginas por el camino. Ghostscript nunca escribe sobre la entrada, aunque esta se llame como una salida.
@@ -67,6 +67,20 @@ Unir es la primera herramienta de navegador y no sale del equipo del usuario. Po
 - La lista se ordena con dnd-kit: arrastrando con ratón o con el dedo, con el teclado, o con los botones subir, bajar y quitar. Los movimientos se anuncian al lector de pantalla.
 - La lista con miniaturas, dnd-kit y pdf.js se descargan solo cuando hay archivos elegidos en esta herramienta; `@cantoo/pdf-lib`, solo dentro del worker al unir.
 - Límites, pensados para la memoria de un móvil: de 2 a 20 archivos, 50 MB por archivo, 200 MB y 500 páginas entre todos. El resultado se llama `unido.pdf` y no lleva los metadatos de los originales. Si algún original tenía una firma digital, lleva el aviso `firma-invalidada`.
+
+## PDF a Markdown en el servidor
+
+Modo Rápido (`herramientas/pdf_a_markdown/`), con PyMuPDF4LLM 2.2 y el modelo de maquetación de PyMuPDF, que corre con onnxruntime en la CPU y clasifica cada bloque de la página (título, encabezado, lista, tabla, imagen, cabecera, pie...). Por qué así y cómo encaja en el proceso aislado (el motor se importa dentro de `ejecutar`, con un solo hilo y con la telemetría de onnxruntime apagada) está en la [decisión 0008](decisiones/0008-pdf-a-markdown-con-pymupdf4llm-dentro-del-proceso-aislado.md). Va sin OCR: un PDF escaneado sale casi vacío (el aviso es de la tarea 14). Aún no tiene opciones; la tarea 13 añade el tipo de enlace y la vista previa.
+
+- **Resultado.** `documento.md` o, si se extrae alguna imagen, `documento.zip` con `documento.md` y la carpeta `imagenes/` (`imagen-001.png`, `imagen-002.png`...), enlazadas con Markdown estándar y rutas relativas: `![](imagenes/imagen-001.png)`. Los nombres son fijos y nunca salen del PDF; las entradas del `.zip` llevan una fecha fija, no la hora del servidor.
+- **Cabeceras y pies de página.** Se conservan, salvo los que repiten el texto de uno anterior sin contar las cifras («Página 3 de 10»), que solo salen la primera vez. El modelo marca a veces como cabecera texto que no lo es (una línea suelta, el remitente de una carta), y perder contenido es peor que repetir una cabecera. El precio: «Capítulo 1» y «Capítulo 2» como cabecera cuentan como la misma.
+- **Páginas giradas.** PyMuPDF4LLM quita el giro antes de analizar y solo lee líneas horizontales, así que una página girada en un visor, con el texto escrito en horizontal, perdía todo su texto. Esas páginas se dejan sin giro antes de analizar y sus imágenes se pintan con el giro original, como se ven. Si el texto está escrito para el giro (una tabla apaisada), se deja y PyMuPDF4LLM la endereza.
+- **Otra vez la validación.** MuPDF vuelve a abrir el PDF y mira de nuevo el cifrado y las páginas, porque repara a su manera y puede ver otra cosa que qpdf. Si no puede contar o cargar las páginas (por ejemplo, un `/Count` que no coincide con las que hay), da `pdf-danado`. Una página de más de 25 millones de puntos cuadrados (unos 1,75 m de lado; un A0 tiene 8 millones) da `desconocido`: el modelo pinta cada página y no cabría en la memoria del trabajo.
+- **Imágenes.** El modelo marca las zonas de imagen (fotos, gráficos, fórmulas) y cada una se pinta a 150 ppp como mucho. Los topes se miran antes de pintar: 200 imágenes y 32 MiB entre todas, y 4 millones de píxeles por imagen (si pasa, se pinta a menos resolución). No se extraen las diminutas (menos de 24 pt de lado, unos 8 mm) ni las de un solo color. Una imagen repetida (un logotipo en cada página) se guarda una vez, comparando la huella del PNG. Con los topes llenos solo se pintan las zonas que parecen repetidas de una ya guardada: mismo tamaño y mismas dimensiones de las imágenes del PDF que caen en ella, una clave que se lee de las cabeceras sin descomprimir nada. Lo que no cabe o no se puede pintar se deja fuera, y el resultado lleva el aviso `imagenes-omitidas`.
+- **Topes del resultado.** El `.md`, 16 MiB; el `.zip`, 50 MiB, el tamaño máximo de la subida. Si pasa, `desconocido`.
+- **Tiempo.** 240 s, puestos en su ficha (ver «Límites»). La conversión se para 10 s antes (o a la mitad, si queda poco) con una alarma `SIGALRM` que corta también a mitad del análisis, y además mira el reloj entre imagen e imagen; responde `tiempo-agotado`. Si falla por lo que sea, borra lo que haya escrito: no queda ni el `.zip` a medias.
+- **Nada del PDF sale como marcado activo.** El `.md` se abrirá en Obsidian o en un visor, y el texto de un PDF ajeno no debe convertirse allí en una imagen remota, un `<script>`, un enlace `javascript:` o de Obsidian, un bloque `dataviewjs` o una consulta `$=` de Dataview. Fuera del código se escapan las barras invertidas, todos los `[`, todos los acentos graves y todos los `<` (salvo `<br>`, `<sup>`, `<u>` y `<mark>` sin atributos, que genera PyMuPDF4LLM), y una línea que empieza por `~~~` lleva una barra delante. Los `>` se dejan: sin `<` no cierran nada y PyMuPDF4LLM los usa en las notas al pie.
+- **Lo que genera la herramienta se marca en origen.** Solo queda activo lo que pone la herramienta, que lo marca al generarlo con no-caracteres de Unicode (U+FDD0 a U+FDD3 y U+FFFF); antes se quitan esos caracteres de todo el texto del PDF, así que cualquier marca que llegue a la limpieza es propia. Son las líneas de imagen con rutas que están en el `.zip`, las `|` que separan las celdas (las de dentro de una celda salen como `\|`), los bloques de código (el texto monoespaciado, tal cual, entre vallas más largas que cualquier serie de acentos de dentro y sin lenguaje) y el código en línea (igual; si empieza por `=` o `$=`, como una consulta de Dataview, sale como texto escapado). Para marcar las tablas y los bloques se sustituyen dos funciones internas de PyMuPDF4LLM; lo que aún no cubre está en `docs/tareas.md`.
 
 ## Trabajos en el servidor
 
@@ -85,7 +99,7 @@ Un trabajo es un PDF subido que procesa una herramienta de servidor. Todo vive e
 - La descarga es única: en cuanto se pide, el trabajo deja de existir para cualquier otra petición, y su carpeta se borra al acabar la respuesta, también si se corta a medias. No admite descargas por trozos (`Range`), que gastarían la única descarga.
 - Todas las respuestas llevan `Cache-Control: no-store`, y la descarga, `X-Content-Type-Options: nosniff`.
 - La web habla con estas rutas desde `apps/web/src/lib/cliente-api.ts`, que no acepta ningún estado, `donde`, código o aviso que no conozca. La interfaz ejecuta toda herramienta con `ejecutarHerramienta`, que pasa las de servidor a `ejecutarEnServidor` (cargado con `import()`): valida la entrada igual, crea el trabajo, pregunta por el estado cada segundo (dice si está subiendo, en cola, procesándose o descargando) y descarga el resultado al terminar. Al salir de la página (o al ocultarla Next con `<Activity>`) deja de preguntar.
-- Un trabajo terminado puede llevar un `aviso` en su estado, para que la web lo explique junto al resultado. Hay dos, los dos de `comprimir`: `original-devuelto` (el resultado no mejoraba el archivo, porque pesaba igual o más o le faltaban páginas, y se devuelve el original sin cambios) y `firma-invalidada` (la entrada tenía una firma digital y en el resultado ya no vale). Los avisos son los mismos literales en los dos lados (`Aviso` en `tipos.py` y `tipos.ts`).
+- Un trabajo terminado puede llevar un `aviso` en su estado, para que la web lo explique junto al resultado. Hay tres: de `comprimir`, `original-devuelto` (el resultado no mejoraba el archivo, porque pesaba igual o más o le faltaban páginas, y se devuelve el original sin cambios) y `firma-invalidada` (la entrada tenía una firma digital y en el resultado ya no vale); de `pdf-a-markdown`, `imagenes-omitidas` (el Markdown no lleva todas las imágenes: pasaban de los topes o no se han podido extraer). Los avisos son los mismos literales en los dos lados (`Aviso` en `tipos.py` y `tipos.ts`).
 
 Los errores son siempre `{"codigo": "..."}` en kebab-case, nunca rutas, nombres ni mensajes de excepciones:
 
@@ -97,10 +111,10 @@ Los errores son siempre `{"codigo": "..."}` en kebab-case, nunca rutas, nombres 
 | `sin-archivos` | 400 | El cuerpo está vacío. |
 | `demasiado-grande` | 413 | El cuerpo pasa del tope (el menor entre el del servidor y el de la herramienta). Se corta en cuanto lo pasa, sin leer el resto. |
 | `subida-lenta` | 408 | La subida no termina dentro de su tiempo máximo. |
-| `cola-llena` | 503 | No queda hueco en la cola, en el presupuesto de bytes o en la carpeta de trabajos. |
+| `cola-llena` | 503 | No queda hueco en la cola, en el presupuesto de bytes o en la carpeta de trabajos, o el trabajo caducaría antes de terminar con lo que tiene delante (ver «El proceso de cada trabajo»). |
 | `trabajo-no-encontrado` | 404 | El trabajo no existe, ya se descargó o ya se borró. |
 | `trabajo-no-terminado` | 409 | Se pide el resultado antes de que el trabajo termine. |
-| `tiempo-agotado` | en el estado | El trabajo pasó de su tiempo máximo y se mató. |
+| `tiempo-agotado` | en el estado | El trabajo pasó de su tiempo máximo (el de la ficha de su herramienta o, si no lo pone, el del servidor) y se mató, o la herramienta se paró antes de llegar a él. |
 | `ruta-no-encontrada`, `metodo-no-admitido` | 404, 405 | Ruta o método que no existen bajo `/api`. |
 | `desconocido` | 500, o en el estado | Cualquier otro fallo. |
 
@@ -109,6 +123,8 @@ Los demás códigos de la herramienta llegan en el estado de un trabajo con `err
 ### El proceso de cada trabajo
 
 - La cola admite un número fijo de trabajos sin terminar (las subidas en curso cuentan) y ejecuta uno a la vez, dos como mucho: cada uno es un proceso con su propia memoria.
+- Cada trabajo tiene un tiempo máximo: el de la ficha de su herramienta si lo pone (`Limites.tiempo_maximo_s`; `pdf-a-markdown`, 240 s) y, si no, el del servidor (`NAVAJA_TIEMPO_MAXIMO_S`). La ficha manda aunque el operador baje la variable. De ese tiempo salen el plazo que leen las herramientas (`tiempo_restante`) y el límite de CPU del proceso.
+- La cola no admite un trabajo que caducaría antes de terminar, porque la caducidad cuenta desde la subida y el trabajo espera a los que tiene delante. Suma lo que queda por procesar (el tiempo máximo de cada trabajo en cola y lo que les queda a los que se procesan), lo reparte entre los trabajos simultáneos y le añade el tiempo máximo del nuevo, lo que lleva desde que empezó su subida y 60 s para descargar. Si pasa de la caducidad, `cola-llena`. Se mira al empezar la subida (`reservar`) y otra vez al terminarla (`encolar`), ya con lo que ha tardado. Las otras subidas en curso no cuentan: la cola ordena por el final de la subida, así que unas subidas lentas no bloquean a las demás. Con los valores por defecto, tres trabajos de 240 s llenan la espera.
 - Cada trabajo arranca un proceso de Python nuevo, que no hereda la memoria del servidor, donde están los trozos de las demás subidas en curso. Antes de tocar el PDF, el proceso:
   - cierra todo descriptor heredado salvo la tubería de respuesta y la entrada y salida estándar (con `spawn` heredaba la tubería del resource tracker de multiprocessing, que corre sin encierro);
   - crea su propio grupo de procesos, para que al matarlo caigan también los programas que lance;
@@ -121,7 +137,7 @@ Los demás códigos de la herramienta llegan en el estado de un trabajo con `err
 - Justo antes de ejecutar la herramienta, se aísla de los demás trabajos y del servidor, con los que comparte usuario (`seguridad/aislamiento.py`, con `ctypes` y sin dependencias; los motivos y lo descartado, en la [decisión 0006](decisiones/0006-aislar-los-trabajos-con-landlock-y-seccomp.md)). Todo se hereda en los programas que lance:
   - Landlock: solo lee y escribe en su carpeta (sin ejecutar lo que escriba ahí) y solo lee y ejecuta Python, el paquete y las rutas del sistema que necesitan las herramientas (`/usr`, el cargador de bibliotecas, fuentes y configuración de Ghostscript, `/dev/null`). Nada de `/proc`, donde se verían las órdenes de otros trabajos con la ruta de su carpeta. Con ABI 4 o superior, tampoco se conecta ni escucha por TCP; con ABI 6, ni manda señales ni se conecta a sockets abstractos fuera de su trabajo.
   - seccomp (con EPERM): `setsid` y `setpgid`, así que nada sale de su grupo de procesos y `killpg` lo alcanza todo, aunque el propio proceso haya muerto; `inotify` y `fanotify`, con los que vería crearse las carpetas de los demás trabajos y conocería sus id (la llave de cada resultado); `socket` y `socketpair`, porque Landlock solo limita TCP y quedarían UDP y los sockets UNIX con ruta; e `io_uring_setup`, que permitiría crear sockets sin pasar por `socket`. Ni Python ni Ghostscript necesitan nada de eso en un trabajo. Los números de cada llamada están comprobados con las tablas del kernel para x86_64 y aarch64; en otra arquitectura no hay filtro y la API no arranca (salvo con `NAVAJA_PERMITIR_SIN_LANDLOCK=1`, que lo avisa). Los sockets abstractos quedan cerrados en la práctica por esto (sin `socket` ni `socketpair`); el alcance de Landlock con ABI 6 es una segunda capa.
-  - Landlock y seccomp solo encierran al hilo que los pone (y lo que lance después): si el proceso tuviera más de un hilo, el trabajo falla. Se cuentan los hilos de Python y también los del sistema (`/proc/self/task`, antes de que Landlock cierre `/proc`), porque una biblioteca nativa como las de pikepdf podría arrancar hilos que Python no ve. pikepdf se carga antes de aislarse.
+  - Landlock y seccomp solo encierran al hilo que los pone (y lo que lance después): si el proceso tuviera más de un hilo, el trabajo falla. Se cuentan los hilos de Python y también los del sistema (`/proc/self/task`, antes de que Landlock cierre `/proc`), porque una biblioteca nativa como las de pikepdf podría arrancar hilos que Python no ve. pikepdf se carga antes de aislarse; PyMuPDF, PyMuPDF4LLM y onnxruntime, después, dentro de `ejecutar` y con un solo hilo ([decisión 0008](decisiones/0008-pdf-a-markdown-con-pymupdf4llm-dentro-del-proceso-aislado.md)).
   - `PR_SET_CHILD_SUBREAPER`: los descendientes huérfanos cuelgan de él. Tras responder, el proceso espera a que el servidor lo mate, y el servidor mata antes a todos sus descendientes (los busca en `/proc`).
   - Si algo de esto falla, el trabajo falla: mejor que correr sin aislar. Antes de aplicar nada, el trabajo vuelve a comprobar lo que el servidor exige al arrancar (Landlock con ABI 6 y filtro de seccomp) y, si falta algo, falla sin ejecutar la herramienta.
 - Sin Landlock en el kernel, con una ABI menor que 6 o sin filtro de seccomp para la arquitectura, la API no arranca, salvo con `NAVAJA_PERMITIR_SIN_LANDLOCK=1`. Con la variable arranca, los trabajos usan lo que haya y la API lo avisa: sin Landlock, que los trabajos corren sin él; con ABI menor que 4, que pueden abrir conexiones TCP («Landlock sin red»); con ABI menor que 6, que pueden mandar señales al servidor («Landlock sin señales»), y sin filtro de seccomp, que pueden abrir sockets. Al arrancar registra siempre la ABI de Landlock en una línea fija. Tampoco arranca si la carpeta de trabajos cae dentro de una ruta que los trabajos pueden leer: cada uno leería las carpetas de los demás.
@@ -132,7 +148,7 @@ Los demás códigos de la herramienta llegan en el estado de un trabajo con `err
 
 - Cada trabajo tiene una carpeta, con su id como nombre y permisos 0700, dentro de `NAVAJA_CARPETA_TRABAJOS` (en el contenedor, el tmpfs `/trabajos`). Esa carpeta base debe ser del usuario de la API y tener permisos 0700, o la API no arranca: fuera del contenedor está por defecto en el temporal del sistema, con un nombre predecible que otro usuario podría ocupar antes.
 - La subida se escribe por trozos directamente en la carpeta del trabajo, con un nombre fijo. Nada pasa por `/tmp`.
-- Un presupuesto de bytes evita que se llene la carpeta de trabajos: cada subida aparta su tope al empezar, se ajusta a lo recibido y después al tamaño del resultado. Lo que escribe un trabajo mientras se procesa (los temporales de Ghostscript) aún no cuenta: queda el margen del tmpfs (apuntado en `docs/tareas.md`).
+- Un presupuesto de bytes evita que se llene la carpeta de trabajos: cada subida aparta su tope al empezar, se ajusta a lo recibido y después al tamaño del resultado. Lo que escribe un trabajo mientras se procesa (los temporales de Ghostscript, el `.zip` a medias de `pdf-a-markdown`) aún no cuenta: queda el margen del tmpfs (apuntado en `docs/tareas.md`).
 - Se borra:
   - al descargar el resultado, en cuanto acaba la respuesta;
   - en cuanto un trabajo falla o una subida se rechaza o se corta (el trabajo con `error` se queda en memoria, sin archivos, para que la web vea su código);
@@ -146,7 +162,7 @@ Los demás códigos de la herramienta llegan en el estado de un trabajo con `err
 - Nunca el id del trabajo, el nombre del archivo, su contenido ni las opciones.
 - Una excepción sin controlar se registra con un mensaje fijo, sin su texto ni su traza, que podrían llevar la ruta del trabajo y con ella su id.
 - La imagen arranca uvicorn sin registro de acceso, porque la ruta lleva el id. Caddy no tiene registro de acceso y solo escribe errores.
-- La CI hace un trabajo de punta a punta a través del proxy y comprueba que los registros de la API y del proxy no contienen el id, el nombre ni el contenido.
+- La CI hace trabajos de punta a punta a través del proxy (con la herramienta de ejemplo, con `comprimir` y con `pdf-a-markdown`, que convierte un PDF con texto y una imagen dentro del contenedor) y comprueba que los registros de la API y del proxy no contienen el id, el nombre ni el contenido.
 
 ### Delante, Caddy
 
@@ -176,13 +192,18 @@ Los de la API se leen de variables de entorno al arrancar (`apps/api/src/navaja_
 | Cola (trabajos sin terminar, subidas en curso incluidas) | 10 | `NAVAJA_CAPACIDAD_COLA` |
 | Trabajos procesándose a la vez | 1 (2 como mucho) | `NAVAJA_TRABAJOS_SIMULTANEOS` |
 | Tiempo máximo por trabajo | 2 minutos (Preciso: 5, aún sin programar) | `NAVAJA_TIEMPO_MAXIMO_S` |
+| Tiempo máximo de una herramienta que lo pone en su ficha: `pdf-a-markdown` | 4 minutos; manda sobre `NAVAJA_TIEMPO_MAXIMO_S`, también si la variable es menor | fijo en la ficha (`Limites.tiempo_maximo_s`) |
+| Admisión en la cola | `cola-llena` si el trabajo, tras esperar a los que tiene delante, no terminaría antes de caducar con 60 s de margen para descargar | sale de la caducidad, del tiempo de cada trabajo y de `NAVAJA_TRABAJOS_SIMULTANEOS` |
 | Memoria virtual del proceso de cada trabajo (solo Linux) | 768 MiB | `NAVAJA_MEMORIA_TRABAJO_MB` |
 | Tamaño de cada archivo que escribe un trabajo (solo Linux) | 100 MiB | fijo |
 | Bytes de todos los trabajos a la vez | 448 MiB, de un tmpfs de 512 MB | `NAVAJA_PRESUPUESTO_TRABAJOS_MB` |
 | Caducidad desde la subida | 870 s; con la limpieza cada 30 s, todo se borra como mucho a los 15 minutos | `NAVAJA_CADUCIDAD_S` |
 | Arrancar sin Landlock o con ABI menor que 6 (solo Linux) | No: la API no arranca | `NAVAJA_PERMITIR_SIN_LANDLOCK=1` |
-| Tiempo de Ghostscript en `comprimir` | Lo que le queda al trabajo menos 10 s (o la mitad, si queda poco) | sale de `NAVAJA_TIEMPO_MAXIMO_S` |
-| Páginas de un trabajo, sumando todos sus archivos: comprimir / Markdown Rápido / Preciso | 300 / 300 / 30 | fijo en la ficha de cada herramienta (comprimir); Markdown, aún sin programar |
+| Tiempo de Ghostscript en `comprimir` y de la conversión en `pdf-a-markdown` | Lo que le queda al trabajo menos 10 s (o la mitad, si queda poco) | sale del tiempo máximo del trabajo |
+| Páginas de un trabajo, sumando todos sus archivos: comprimir / Markdown Rápido / Preciso | 300 / 150 / 30 | fijo en la ficha de cada herramienta; Preciso, aún sin programar |
+| PDF a Markdown: imágenes extraídas | 200 y 32 MiB entre todas; 4 millones de píxeles y 150 ppp por imagen | fijo (`pdf_a_markdown/rapido.py`) |
+| PDF a Markdown: resultado | `.md` de 16 MiB; `.zip` de 50 MiB | fijo |
+| PDF a Markdown: área de una página | 25 millones de puntos cuadrados | fijo |
 | Campos del formulario que se recorren buscando una firma en `comprimir` | 100.000; si hay más, se avisa de la firma | fijo |
 | Trabajos por IP | 10 cada 10 minutos, 40 al día | — (tarea 18) |
 | Cupo global del modo Preciso | 300 páginas al día | — (tarea 17) |
@@ -200,7 +221,7 @@ La IP real del visitante solo se acepta de la cabecera del proxy de confianza cu
 | PDF en navegador | `@cantoo/pdf-lib` ([decisión 0004](decisiones/0004-unir-con-cantoo-pdf-lib.md)), pdf.js, dnd-kit | `pdf-lib` (abandonada, y con los PDF cifrados de propietario devuelve páginas en blanco); Ghostscript en WebAssembly (descarga grande y lento en móvil) |
 | Servidor | Python 3.13, FastAPI, uv, Ruff, pytest | Node (las buenas librerías de conversión de PDF son de Python) |
 | Comprimir | Ghostscript, con pikepdf para validar | Solo qpdf (apenas reduce imágenes) |
-| Markdown Rápido | PyMuPDF4LLM | Docling y Marker en local (pesados y lentos sin GPU) |
+| Markdown Rápido | PyMuPDF4LLM 2.2 con la maquetación de PyMuPDF (onnxruntime) ([decisión 0008](decisiones/0008-pdf-a-markdown-con-pymupdf4llm-dentro-del-proceso-aislado.md)) | Docling y Marker en local (pesados y lentos sin GPU); PyMuPDF4LLM 0.2.9 (la línea 1.x de PyMuPDF ya no recibe parches) |
 | Markdown Preciso | API de NVIDIA detrás de una interfaz `ProveedorIA`; Gemini como segunda implementación | Servicios de pago |
 | PDF a Word | pdf2docx | LibreOffice (convierte mal desde PDF y pesa más de 500 MB) |
 | Proxy | Caddy | Nginx; repartir rutas en el túnel (distinto en local y en producción) |

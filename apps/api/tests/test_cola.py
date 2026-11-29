@@ -552,3 +552,85 @@ def test_un_hijo_que_cierra_sus_descriptores_no_parece_muerto() -> None:
         proceso.kill()
         proceso.join(5)
         proceso.close()
+
+
+# --- Tiempo máximo de la ficha -------------------------------------------------------------------
+
+
+def test_el_tiempo_de_la_ficha_manda_sobre_el_del_servidor(entorno: _Entorno) -> None:
+    cola = entorno.cola(tiempo=120)
+    sin_tiempo = entorno.trabajo(operator.truediv, 1, 1)
+    con_tiempo = entorno.trabajo(operator.truediv, 1, 1)
+    con_tiempo.tiempo_maximo_s = 240
+    assert cola.tiempo_maximo_s(sin_tiempo) == 120
+    assert cola.tiempo_maximo_s(con_tiempo) == 240
+    # El tope de CPU y el plazo del proceso salen del tiempo de cada trabajo.
+    assert cola.limites(sin_tiempo).tiempo_maximo_s == 120
+    assert cola.limites(con_tiempo).tiempo_maximo_s == 240
+    assert cola.limites(con_tiempo).cpu_s > cola.limites(sin_tiempo).cpu_s > 120
+
+
+def test_se_mata_al_pasarse_del_tiempo_de_la_ficha(entorno: _Entorno) -> None:
+    """Más corto que el del servidor: manda el de la ficha."""
+
+    async def escenario() -> None:
+        cola = entorno.cola(tiempo=60)
+        await cola.iniciar()
+        try:
+            lento = entorno.trabajo(_dormir(30))
+            lento.tiempo_maximo_s = 1.5
+            inicio = time.monotonic()
+            cola.encolar(lento)
+            await _esperar(lambda: lento.estado == "error")
+            assert lento.codigo == "tiempo-agotado"
+            assert time.monotonic() - inicio < 20
+        finally:
+            await cola.detener()
+
+    asyncio.run(escenario())
+
+
+def test_con_mas_tiempo_en_la_ficha_no_se_mata_al_del_servidor(entorno: _Entorno) -> None:
+    """Más largo que el del servidor: el trabajo pasa del tiempo del servidor y termina."""
+
+    async def escenario() -> None:
+        cola = entorno.cola(tiempo=1)
+        await cola.iniciar()
+        try:
+            trabajo = entorno.trabajo(
+                partial(exec, "import time; time.sleep(3); open('termina', 'w').close()")
+            )
+            trabajo.tiempo_maximo_s = 60
+            cola.encolar(trabajo)
+            await _esperar(lambda: trabajo.estado in ("terminado", "error"))
+            # `exec` devuelve `None`, que no es un resultado: lo que importa es que no se mató.
+            assert trabajo.codigo != "tiempo-agotado"
+            assert (trabajo.carpeta / "termina").exists()
+        finally:
+            await cola.detener()
+
+    asyncio.run(escenario())
+
+
+def test_el_plazo_del_proceso_sale_del_tiempo_de_la_ficha(entorno: _Entorno) -> None:
+    """`tiempo_restante` en el proceso del trabajo cuenta desde el tiempo de la ficha."""
+    codigo = (
+        "from navaja_api.herramientas.plazo import tiempo_restante\n"
+        "open('plazo.tmp', 'w').write(str(tiempo_restante()))\n"
+        "import os; os.replace('plazo.tmp', 'plazo.txt')\n"
+    )
+
+    async def escenario() -> float:
+        cola = entorno.cola(tiempo=120)
+        await cola.iniciar()
+        try:
+            trabajo = entorno.trabajo(partial(exec, codigo))
+            trabajo.tiempo_maximo_s = 240
+            cola.encolar(trabajo)
+            await _esperar(lambda: trabajo.estado in ("terminado", "error"))
+            return float((trabajo.carpeta / "plazo.txt").read_text())
+        finally:
+            await cola.detener()
+
+    restante = asyncio.run(escenario())
+    assert 200 < restante <= 240

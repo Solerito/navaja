@@ -9,6 +9,7 @@ from typing import Any, get_args
 import pytest
 from pydantic import BaseModel, ValidationError
 
+from navaja_api.config import CADUCIDAD_S_POR_DEFECTO
 from navaja_api.herramientas.contrato import (
     MENSAJES,
     TIPOS_MIME_PERMITIDOS,
@@ -22,6 +23,7 @@ from navaja_api.herramientas.contrato import (
     ejecutar_herramienta,
 )
 from navaja_api.herramientas.registro import HERRAMIENTAS
+from navaja_api.trabajos.gestor import MARGEN_DESCARGA_S
 
 CrearPdf = Callable[..., Path]
 
@@ -229,6 +231,27 @@ def test_entrada_y_limites_invalidos() -> None:
         Limites(tamano_maximo_bytes=0, paginas_maximas=1)
     with pytest.raises(ValidationError):
         Limites(tamano_maximo_bytes=1, paginas_maximas=-1)
+    for tiempo in (0, -1):
+        with pytest.raises(ValidationError):
+            Limites(tamano_maximo_bytes=1, paginas_maximas=1, tiempo_maximo_s=tiempo)
+
+
+def test_el_tiempo_maximo_de_la_ficha_es_opcional() -> None:
+    """Sin él, el trabajo usa el del servidor (`NAVAJA_TIEMPO_MAXIMO_S`)."""
+    assert Limites(tamano_maximo_bytes=1, paginas_maximas=1).tiempo_maximo_s is None
+    limites = Limites(tamano_maximo_bytes=1, paginas_maximas=1, tiempo_maximo_s=240)
+    assert limites.tiempo_maximo_s == 240
+
+
+@herramientas
+def test_el_tiempo_de_cada_herramienta_cabe_en_la_caducidad(herramienta: Herramienta[Any]) -> None:
+    """Un trabajo de la herramienta, con la cola vacía, termina y deja tiempo para descargarlo
+    antes de caducar: si no, `GestorTrabajos.reservar` lo rechazaría siempre con `cola-llena`.
+    La espera detrás de otros trabajos (y lo que tarda la subida) la miran `reservar` y `encolar`
+    con cada trabajo."""
+    tiempo = herramienta.ficha.limites.tiempo_maximo_s
+    if tiempo is not None:
+        assert tiempo + MARGEN_DESCARGA_S <= CADUCIDAD_S_POR_DEFECTO
 
 
 @pytest.mark.parametrize("tamano", [400, 1000, 1001, 99_999, 100_000, 100_001])

@@ -48,8 +48,13 @@ export type CodigoError =
  *   o se dejaba páginas) y se devuelve el original sin cambios.
  * - «firma-invalidada»: algún archivo tenía una firma digital y el resultado es un
  *   PDF reescrito (comprimido o unido), en el que la firma ya no vale.
+ * - «imagenes-omitidas»: el Markdown no lleva todas las imágenes del PDF
+ *   (pasaban de los topes de número o de tamaño, o no se han podido extraer).
  */
-export type Aviso = "original-devuelto" | "firma-invalidada";
+export type Aviso =
+  | "original-devuelto"
+  | "firma-invalidada"
+  | "imagenes-omitidas";
 
 /** En qué punto va un trabajo del servidor, para explicarlo mientras se espera. */
 export type EtapaServidor =

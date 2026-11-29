@@ -4,12 +4,13 @@ Caja de herramientas de PDF: una web en español y sin cuentas donde subes un PD
 
 ## Estado
 
-En construcción. Están montados la base del proyecto, el sistema de trabajos del servidor (cola, archivos temporales en memoria y borrado automático) y dos herramientas:
+En construcción. Están montados la base del proyecto, el sistema de trabajos del servidor (cola, archivos temporales en memoria y borrado automático) y tres herramientas:
 
 - Unir PDF, entera en el navegador: los archivos no salen de tu equipo y se ordenan con miniaturas, arrastrando (también en pantallas táctiles) o con flechas. Si un archivo está dañado o protegido (también si solo tiene restricciones, como en el servidor), dice cuál es; y avisa antes de empezar si el total puede no caber en la memoria del equipo.
 - Comprimir, en el servidor con Ghostscript y en tres niveles; devuelve el original si no consigue reducirlo. Cada trabajo se procesa aislado de los demás ([por qué así](docs/decisiones/0006-aislar-los-trabajos-con-landlock-y-seccomp.md)). Antes de comprimir, el servidor comprueba que el PDF se puede leer, que no está protegido, ni siquiera solo con restricciones ([por qué](docs/decisiones/0007-rechazar-cualquier-pdf-cifrado.md)), y que no pasa de 300 páginas; si el PDF tenía una firma digital, avisa de que en el comprimido ya no vale.
+- PDF a Markdown (modo Rápido), en el servidor con PyMuPDF4LLM y su modelo de maquetación, sin GPU y sin mandar nada fuera ([por qué así](docs/decisiones/0008-pdf-a-markdown-con-pymupdf4llm-dentro-del-proceso-aislado.md)). Saca títulos, listas, tablas sencillas e imágenes, y devuelve un `.md` o, si hay imágenes, un `.zip` con el `.md` y una carpeta con ellas. El texto del PDF nunca sale como enlace, imagen remota, HTML o consulta de Obsidian que se active al abrirlo. Admite hasta 150 páginas; aún no lee PDF escaneados (sin OCR).
 
-La siguiente prevista es convertir PDF a Markdown. El avance está en [`docs/tareas.md`](docs/tareas.md) y el diseño en [`docs/arquitectura.md`](docs/arquitectura.md).
+Lo siguiente es preparar la salida de Markdown para Obsidian, con vista previa y botón de copiar. El avance está en [`docs/tareas.md`](docs/tareas.md) y el diseño en [`docs/arquitectura.md`](docs/arquitectura.md).
 
 ## Ejecutar en local
 
@@ -29,7 +30,7 @@ uv sync
 uv run uvicorn navaja_api.main:app --reload
 ```
 
-Comprimir necesita Ghostscript (`gs`) instalado. En Linux, la API no arranca si el kernel no tiene Landlock, que aísla los trabajos, o si lo tiene con una ABI anterior a la 6: hace falta un kernel 6.12 o posterior, en x86_64 o aarch64. Para probarla igualmente en una máquina así, `NAVAJA_PERMITIR_SIN_LANDLOCK=1`. Las pruebas de la API en Linux también necesitan Landlock ABI 6 (kernel 6.12 o posterior).
+Comprimir necesita Ghostscript (`gs`) instalado; PDF a Markdown no necesita nada más que lo que instala `uv sync`. En Linux, la API no arranca si el kernel no tiene Landlock, que aísla los trabajos, o si lo tiene con una ABI anterior a la 6: hace falta un kernel 6.12 o posterior, en x86_64 o aarch64. Para probarla igualmente en una máquina así, `NAVAJA_PERMITIR_SIN_LANDLOCK=1`. Las pruebas de la API en Linux también necesitan Landlock ABI 6 (kernel 6.12 o posterior).
 
 Con Docker (lo comprueba la CI; en local aún no se ha probado), desde `infra/`, `docker compose up --build` construye las imágenes y sirve la web en http://127.0.0.1:8080.
 

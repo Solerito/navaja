@@ -39,9 +39,11 @@ La 08b sale de una decisión del 2026-11-29: unir rechaza con `pdf-protegido` cu
 
 | N.º | Tarea | Horas | Estado |
 |---|---|---|---|
-| 12 | Conversión con PyMuPDF4LLM: títulos, listas, tablas sencillas e imágenes | 6 | pendiente |
+| 12 | Conversión con PyMuPDF4LLM: títulos, listas, tablas sencillas e imágenes | 6 | en revisión (#20) |
 | 13 | Salida para Obsidian: `.md` o `.zip` con imágenes, enlaces `![[imagen]]` o estándar, vista previa y copiar | 5 | pendiente |
 | 14 | Pruebas con PDF de referencia y aviso cuando el PDF es escaneado | 4 | pendiente |
+
+La 12 añade la herramienta de servidor `pdf-a-markdown` con PyMuPDF4LLM 2.2 y su modelo de maquetación (onnxruntime), dentro del proceso aislado ([decisión 0008](decisiones/0008-pdf-a-markdown-con-pymupdf4llm-dentro-del-proceso-aislado.md)); un tiempo máximo opcional por herramienta en la ficha (240 s para esta), y que la cola no admita un trabajo que caducaría antes de terminar. Límite de 150 páginas, decidido por Unai con medidas: con un hilo, unos 0,44 s por página en blanco, entre 0,76 y 1,1 s por página densa y hasta 3,8 s en casos raros. Los detalles, en `docs/arquitectura.md` («PDF a Markdown en el servidor»).
 
 ## Fase 1d: PDF a Markdown, modo Preciso
 
@@ -122,10 +124,30 @@ Para la tarea 11 (validación) y la fase 2 (herramientas de servidor):
   - pikepdf trae Pillow y lxml como dependencias: más parsers en C dentro de la imagen, aunque Navaja no los usa directamente y los PDF solo se abren dentro del proceso aislado. Dependabot vigila las dependencias de uv desde el 2026-11-29 (ver «Para después de la tarea 06»).
 - El proceso de cada trabajo es `daemon=True`, y un proceso así no puede crear procesos de `multiprocessing`. OCRmyPDF los usa (fase 2): habrá que lanzarlo con `subprocess` o cambiar cómo se crea el proceso.
 - Las herramientas lanzan los programas con `subprocess`, con stdout y stderr a `DEVNULL` (como `comprimir`) y un entorno propio sin variables del servidor. Cada herramienta declara en `programas` los que lanza: sin ellos, sus pruebas se saltan fuera de la CI y fallan dentro.
-- El presupuesto de bytes de la carpeta de trabajos cuenta la subida y el resultado, pero no lo que escribe un trabajo mientras se procesa (los temporales de Ghostscript y, un momento, la entrada y el comprimido a la vez). Hoy queda el margen del tmpfs (512 MiB para un presupuesto de 448 MiB); si no basta, hay que contarlos.
-- Con los valores por defecto (capacidad 10, un trabajo simultáneo y 120 s por trabajo), un trabajo al final de la cola puede caducar (870 s) antes de ejecutarse. La web ya dice «En cola, esperando turno…» mientras espera, pero si caduca solo verá `trabajo-no-encontrado` («El resultado ya no está disponible»). Decidir si se ajustan los valores.
+- El presupuesto de bytes de la carpeta de trabajos cuenta la subida y el resultado, pero no lo que escribe un trabajo mientras dura: los temporales de Ghostscript y, un momento, la entrada y el comprimido a la vez; en `pdf-a-markdown`, el `.zip` a medias, que puede llegar a unos 48 MiB (32 MiB de imágenes y 16 MiB de Markdown) antes de comprobar el tope del resultado. Hoy queda el margen del tmpfs (512 MiB para un presupuesto de 448 MiB); si no basta, hay que contarlos.
+- Hecho en la tarea 12: un trabajo ya no puede caducar en la cola antes de ejecutarse. Al empezar la subida y otra vez al terminarla, si lo que tiene delante (repartido entre los simultáneos), su propio tiempo máximo, lo que ha tardado la subida y 60 s para descargar pasan de la caducidad, se rechaza con `cola-llena` («El servidor está ocupado ahora mismo»). Queda que la cola se llena pronto: con los valores por defecto, tres trabajos de `pdf-a-markdown` (240 s) bastan para que se rechace cualquier otro, y una sola IP puede hacerlo (ver la tarea 18).
+- Una herramienta que pone su tiempo en la ficha (`pdf-a-markdown`, 240 s) no hace caso de `NAVAJA_TIEMPO_MAXIMO_S`, aunque el operador lo baje. Es a propósito (la herramienta sabe lo que necesita), pero el operador no tiene forma de acortarla sin cambiar el código. Si hace falta, un tope del servidor que también limite las fichas.
 - Los límites del proceso del trabajo (`RLIMIT_AS`, `RLIMIT_FSIZE`, `RLIMIT_CPU` y `oom_score_adj`) solo se aplican en Linux, y nunca se han probado dentro del contenedor. Si Ghostscript necesita más memoria virtual que los 768 MiB por defecto, se sube `NAVAJA_MEMORIA_TRABAJO_MB`.
 - Al cancelar en la web (salir de la página), se deja de preguntar por el estado, pero el trabajo sigue en el servidor hasta que termina y caduca: no hay ruta para borrarlo. Valorar un `DELETE /api/trabajos/{id}`.
+
+Queda de la tarea 12 (PDF a Markdown):
+- El texto monoespaciado dentro de una celda de tabla sale como texto escapado, no como código en línea: PyMuPDF4LLM escribe las celdas durante el análisis, antes de que se marque el código.
+- Las URL sueltas del texto (`https://...`) no se escapan, y Obsidian las convierte en enlaces al pintar el `.md`.
+- Un `---` al principio del documento puede hacer que Obsidian lea lo que sigue como propiedades (YAML).
+- Un PDF escaneado sale con un `.md` casi vacío y sin aviso, porque va sin OCR: el aviso es de la tarea 14.
+- Opcional: guardar las fotos como JPEG en vez de PNG, que pesarían bastante menos.
+
+Para la tarea 13 (salida para Obsidian, vista previa y copiar):
+- La vista previa pinta Markdown hecho con texto de un PDF ajeno. Aunque el servidor ya lo neutraliza, la vista previa debe sanearlo por su cuenta:
+  - sin HTML crudo, salvo `<br>`, `<sup>`, `<u>` y `<mark>` sin atributos;
+  - imágenes solo con rutas que cumplan `^imagenes/imagen-\d{3}\.png$`, servidas como `blob:` desde el `.zip` ya descargado, nunca desde la red;
+  - los bloques de código como texto plano, sin mermaid ni fórmulas;
+  - enlaces automáticos solo para `http` y `https`, con `rel="noopener noreferrer nofollow"`;
+  - y la CSP con `img-src 'self' blob:`.
+- Los enlaces de Obsidian (`![[imagen]]`) que añada como opción deben marcarse en origen igual que las líneas de imagen de hoy (ver `docs/arquitectura.md`, «PDF a Markdown en el servidor»).
+
+Para el servidor en general (desde la tarea 12):
+- Pasar pip-audit u osv-scanner sobre `uv.lock` en la CI: la API trae ahora más código nativo (onnxruntime, numpy, protobuf) y Dependabot solo avisa de lo que ya conoce GitHub.
 
 Aislamiento de los trabajos (hecho en la tarea 10; ver `docs/decisiones/0006-aislar-los-trabajos-con-landlock-y-seccomp.md` y `docs/arquitectura.md`, «El proceso de cada trabajo»):
 - Landlock, seccomp (sin `setsid`, `setpgid`, `inotify`, `fanotify`, `socket`, `socketpair` ni `io_uring_setup`) y `PR_SET_CHILD_SUBREAPER` en el proceso de cada trabajo, que además cierra los descriptores heredados (la tubería del resource tracker); el servidor mata a todos sus descendientes antes de matarlo a él. Solo en Linux.
@@ -151,6 +173,7 @@ Para la tarea 18 (límites y cabeceras de seguridad):
 - Por la herramienta de unir (tarea 07): `img-src 'self' blob:` para las miniaturas; `worker-src 'self'`, comprobando que basta con los workers de Turbopack (cargan sus trozos con `importScripts` desde `/_next/static`), y `script-src` sin `'unsafe-eval'` (pdf.js 6 ya no usa `eval`).
 - Next guarda en un `Map` sin límite (`SharedCacheControls`) una entrada por cada ruta distinta: unos 0,6 KB con rutas cortas, más con rutas largas (Caddy corta en 512 caracteres). Con muchísimas URL inventadas bajo `/herramientas/*`, la web puede agotar sus 512 MB y reiniciarse. Opciones: rechazar los ids que no están en el registro antes de que Next pinte (un `src/proxy.ts` que reescriba a una ruta fija, que además arregla el 404 en blanco apuntado arriba) y límites por IP también para la web.
 - En la API, un tope de subidas simultáneas por IP y un presupuesto de bytes por IP: hoy una sola IP puede ocupar toda la cola y todo el presupuesto de la carpeta de trabajos.
+- Una reserva o un trabajo vivo por IP como mucho: con el control de admisión de la tarea 12, tres trabajos de `pdf-a-markdown` (240 s) llenan la espera y la cola rechaza a todos los demás.
 - Caddy pasa `CF-Connecting-IP` y `X-Real-IP` tal como llegan. Hace falta una red propia para el conector del túnel y el proxy, `trusted_proxies` con el conector y `client_ip_headers CF-Connecting-IP`. En uvicorn, nunca `--forwarded-allow-ips '*'`.
 
 Para la tarea 19 (extremo a extremo y accesibilidad):
@@ -158,6 +181,7 @@ Para la tarea 19 (extremo a extremo y accesibilidad):
 - Comprobar en una navegación real con `<Link>` que el flujo vuelve a cero al ocultarse con `<Activity>`.
 
 Para la tarea 21 (despliegue):
+- Antes de desplegar, un enlace «Código fuente» en la web que lleve al repositorio: la licencia AGPL obliga a ofrecer el código a quien usa el servicio por la red, y el servidor ejecuta ahora código AGPL de Artifex (PyMuPDF).
 - Reconstruir y publicar las imágenes una vez por semana para que Ghostscript reciba los parches de Debian, con una etiqueta nueva por reconstrucción (la `sha-` de un push no se reescribe) y decidir cómo la recoge el servidor.
 - Comprobar que `docker info` no avisa de que falta el límite de swap y que `memory.swap.max` del contenedor de la API vale 0. Si el kernel no cuenta la swap, Docker ignora `memswap_limit` y el tmpfs de los trabajos podría acabar en la swap.
 - `docker.service` hereda `LimitCORE=infinity`; por eso compose pone `ulimits core: 0`. Comprobar que dentro de los contenedores `ulimit -c` da 0.

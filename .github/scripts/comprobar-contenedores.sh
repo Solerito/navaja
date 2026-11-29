@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Comprueba los contenedores de Navaja a través del proxy, con lo que pide
-# «Para cerrar la fase 0» en docs/tareas.md y un trabajo de punta a punta con la
-# herramienta de ejemplo (publicada solo en local, por compose.override.yaml).
+# «Para cerrar la fase 0» en docs/tareas.md, un trabajo de punta a punta con la
+# herramienta de ejemplo (publicada solo en local, por compose.override.yaml) y
+# otro con cada herramienta de servidor (comprimir y pdf-a-markdown).
 # Lo usan los jobs `contenedores` y `publicar` de la CI; también sirve en local,
 # en un equipo con Docker.
 #
@@ -169,6 +170,85 @@ cmp -s "$cuerpo" "$pdf_comprimir" || fallo "No ha vuelto el PDF original"
 grep -qi '^content-disposition: attachment; filename="original.pdf"' "$cabeceras" ||
   fallo "El original no se descarga como original.pdf"
 
+echo "PDF a Markdown de punta a punta: PyMuPDF4LLM y onnxruntime dentro del proceso aislado"
+# Una página con texto y una imagen: sale documento.zip con el .md y la imagen.
+pdf_markdown="$temporal/texto-e-imagen.pdf"
+python3 - "$pdf_markdown" <<'PYTHON'
+import sys
+import zlib
+
+ancho, alto = 240, 180
+# Rayas rojas y azules: una imagen de un solo color no se extrae.
+fila = b"".join(
+    (b"\xc8\x1e\x1e" if (x // 12) % 2 == 0 else b"\x1e\x1e\xc8") for x in range(ancho)
+)
+imagen = zlib.compress(fila * alto)
+contenido = (
+    b"BT /F1 20 Tf 60 780 Td (Informe de comprobacion) Tj ET "
+    b"BT /F1 12 Tf 60 740 Td (marca-pdf-a-markdown en el cuerpo del documento.) Tj "
+    b"0 -16 Td (Segunda linea del cuerpo del documento de prueba.) Tj ET "
+    b"q 300 0 0 225 100 300 cm /Im1 Do Q"
+)
+objetos = [
+    b"<< /Type /Catalog /Pages 2 0 R >>",
+    b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R"
+    b" /Resources << /Font << /F1 5 0 R >> /XObject << /Im1 6 0 R >> >> >>",
+    b"<< /Length %d >>\nstream\n" % len(contenido) + contenido + b"\nendstream",
+    b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB"
+    b" /BitsPerComponent 8 /Filter /FlateDecode /Length %d >>\nstream\n"
+    % (ancho, alto, len(imagen))
+    + imagen
+    + b"\nendstream",
+]
+pdf = bytearray(b"%PDF-1.4\n")
+offsets = []
+for numero, objeto in enumerate(objetos, start=1):
+    offsets.append(len(pdf))
+    pdf += b"%d 0 obj\n" % numero + objeto + b"\nendobj\n"
+inicio = len(pdf)
+pdf += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objetos) + 1)
+pdf += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+pdf += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+    len(objetos) + 1,
+    inicio,
+)
+open(sys.argv[1], "wb").write(bytes(pdf))
+PYTHON
+comprobar 202 --data-binary "@$pdf_markdown" -H 'Content-Type: application/pdf' \
+  "$base/api/trabajos?herramienta=pdf-a-markdown"
+id_markdown=$(sed -n 's/.*"id":"\([A-Za-z0-9_-]\{43\}\)".*/\1/p' "$cuerpo")
+[ -n "$id_markdown" ] || fallo "La respuesta no trae el id del trabajo de pdf-a-markdown"
+# Hasta 4 minutos: es su tiempo máximo (el primer trabajo carga el modelo).
+for _ in $(seq 480); do
+  comprobar 200 "$base/api/trabajos/$id_markdown"
+  if grep -qF '"estado":"terminado"' "$cuerpo"; then
+    break
+  fi
+  if grep -qF '"estado":"error"' "$cuerpo"; then
+    fallo "PDF a Markdown ha acabado en error: $(cat "$cuerpo")"
+  fi
+  sleep 0.5
+done
+contiene '"estado":"terminado"'
+comprobar 200 "$base/api/trabajos/$id_markdown/resultado"
+grep -qi '^content-disposition: attachment; filename="documento.zip"' "$cabeceras" ||
+  fallo "El resultado de PDF a Markdown no se descarga como documento.zip"
+grep -qi '^content-type: application/zip' "$cabeceras" ||
+  fallo "El resultado de PDF a Markdown no es application/zip"
+python3 - "$cuerpo" <<'PYTHON' || fallo "El .zip de PDF a Markdown no es el esperado"
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1]) as archivo:
+    assert sorted(archivo.namelist()) == ["documento.md", "imagenes/imagen-001.png"]
+    texto = archivo.read("documento.md").decode("utf-8")
+    assert "marca-pdf-a-markdown" in texto
+    assert "![](imagenes/imagen-001.png)" in texto
+    assert archivo.read("imagenes/imagen-001.png").startswith(b"\x89PNG\r\n\x1a\n")
+PYTHON
+
 echo "Los registros de la API y del proxy no llevan el id, el nombre ni el contenido"
 registros="$temporal/registros"
 docker compose logs --no-color api proxy >"$registros" 2>&1
@@ -186,6 +266,13 @@ grep -qF 'herramienta=comprimir' "$registros" ||
 for secreto in "$id_comprimir" "$(basename "$pdf_comprimir")"; do
   if grep -qF -- "$secreto" "$registros"; then
     fallo "Los registros contienen el id o el nombre del trabajo de comprimir"
+  fi
+done
+grep -qF 'herramienta=pdf-a-markdown' "$registros" ||
+  fallo "No se encuentra la línea del trabajo de pdf-a-markdown en los registros de la API"
+for secreto in "$id_markdown" "$(basename "$pdf_markdown")" 'marca-pdf-a-markdown'; do
+  if grep -qF -- "$secreto" "$registros"; then
+    fallo "Los registros contienen el id, el nombre o el contenido del trabajo de pdf-a-markdown"
   fi
 done
 # Ni avisos de Ghostscript ni trazas: su salida va a /dev/null.

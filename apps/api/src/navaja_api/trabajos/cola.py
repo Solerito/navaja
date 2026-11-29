@@ -170,9 +170,8 @@ class ColaEnMemoria:
         exigir_landlock: bool = True,
         reloj: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._limites = LimitesProceso.para(
-            memoria_bytes, tiempo_maximo_s, exigir_landlock=exigir_landlock
-        )
+        self._memoria_bytes = memoria_bytes
+        self._exigir_landlock = exigir_landlock
         self._simultaneos = simultaneos
         self._capacidad = capacidad
         self._tiempo_maximo_s = tiempo_maximo_s
@@ -232,6 +231,7 @@ class ColaEnMemoria:
                 continue
             trabajo.estado = "procesando"
             inicio = self._reloj()
+            trabajo.iniciado = inicio
             try:
                 respuesta = await self._ejecutar(trabajo)
             except Exception:
@@ -255,7 +255,23 @@ class ColaEnMemoria:
                 # Un fallo aquí no debe parar al trabajador. Mensaje fijo, sin la excepción.
                 _registro.error("Fallo al cerrar un trabajo.")
 
+    def tiempo_maximo_s(self, trabajo: Trabajo) -> float:
+        """El tiempo máximo del trabajo: el de la ficha de su herramienta si lo pone; si no, el
+        del servidor (`NAVAJA_TIEMPO_MAXIMO_S`)."""
+        if trabajo.tiempo_maximo_s is not None:
+            return trabajo.tiempo_maximo_s
+        return self._tiempo_maximo_s
+
+    def limites(self, trabajo: Trabajo) -> LimitesProceso:
+        """Los límites del proceso del trabajo; el de CPU y el plazo salen de su tiempo."""
+        return LimitesProceso.para(
+            self._memoria_bytes,
+            self.tiempo_maximo_s(trabajo),
+            exigir_landlock=self._exigir_landlock,
+        )
+
     async def _ejecutar(self, trabajo: Trabajo) -> Resultado | CodigoErrorApi:
+        tiempo_maximo_s = self.tiempo_maximo_s(trabajo)
         receptor, emisor = self._contexto.Pipe(duplex=False)
         proceso = self._contexto.Process(
             target=proceso_hijo,
@@ -264,7 +280,7 @@ class ColaEnMemoria:
                 str(trabajo.carpeta),
                 trabajo.funcion,
                 trabajo.argumentos,
-                self._limites,
+                self.limites(trabajo),
             ),
             daemon=True,
         )
@@ -280,7 +296,7 @@ class ColaEnMemoria:
         sentinela = sentinela_del_proceso(proceso)
         try:
             datos = await asyncio.to_thread(
-                _esperar_respuesta, receptor, sentinela, self._tiempo_maximo_s
+                _esperar_respuesta, receptor, sentinela, tiempo_maximo_s
             )
         finally:
             if os.name == "posix" and sentinela is not None:

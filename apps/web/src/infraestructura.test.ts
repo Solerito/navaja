@@ -536,11 +536,20 @@ describe("imágenes base fijadas por digest", () => {
       /\n {6}- dependency-name: "@types\/node"\n {8}update-types: \[version-update:semver-major\](\n|$)/,
     );
     // Menores y parches juntos; los mayores, cada uno en su pull request.
-    for (const bloque of [npm, bloques.find((b) => b.startsWith("uv\n"))]) {
+    const uv = bloques.find((b) => b.startsWith("uv\n")) ?? "";
+    for (const bloque of [npm, uv]) {
       expect(bloque).toMatch(
         /\n {4}groups:\n {6}menores:\n {8}update-types: \[minor, patch\]\n/,
       );
     }
+    // Ruff, la familia de PyMuPDF y onnxruntime, fuera del grupo de menores; la
+    // familia de PyMuPDF, junta en el suyo (PyMuPDF4LLM exige su misma versión).
+    expect(uv).toMatch(
+      /\n {8}exclude-patterns: \[ruff, pymupdf, pymupdf4llm, pymupdf-layout, onnxruntime\]\n/,
+    );
+    expect(uv).toMatch(
+      /\n {6}pymupdf:\n {8}patterns: \[pymupdf, pymupdf4llm, pymupdf-layout\]\n/,
+    );
   });
 });
 
@@ -1083,6 +1092,24 @@ describe("CI: script de comprobación de los contenedores", () => {
     // Antes de parar la API.
     expect(script.indexOf("herramienta=comprimir")).toBeLessThan(
       script.indexOf("docker compose stop api"),
+    );
+  });
+
+  it("convierte a Markdown de punta a punta dentro del contenedor", () => {
+    for (const orden of [
+      '"$base/api/trabajos?herramienta=pdf-a-markdown"',
+      'comprobar 200 "$base/api/trabajos/$id_markdown"',
+      'comprobar 200 "$base/api/trabajos/$id_markdown/resultado"',
+      'filename="documento.zip"',
+      "^content-type: application/zip",
+      "grep -qF 'herramienta=pdf-a-markdown' \"$registros\"",
+      'for secreto in "$id_markdown" "$(basename "$pdf_markdown")" \'marca-pdf-a-markdown\'; do',
+    ]) {
+      expect(script).toContain(orden);
+    }
+    // Antes de leer los registros y de parar la API.
+    expect(script.indexOf("herramienta=pdf-a-markdown")).toBeLessThan(
+      script.indexOf("docker compose logs --no-color api proxy"),
     );
   });
 

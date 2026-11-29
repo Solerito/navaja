@@ -47,8 +47,8 @@ class LimitesProceso:
     comprueba al arrancar y esto es una segunda barrera. Solo es `False` con
     `NAVAJA_PERMITIR_SIN_LANDLOCK=1` (ver `docs/arquitectura.md`)."""
     tiempo_maximo_s: float | None = None
-    """El del trabajo: las herramientas lo leen con `tiempo_restante` para poner a sus
-    programas un tope por debajo."""
+    """El del trabajo (el de la ficha de su herramienta o, si no lo pone, el del servidor): las
+    herramientas lo leen con `tiempo_restante` para poner a sus programas un tope por debajo."""
 
     @classmethod
     def para(
