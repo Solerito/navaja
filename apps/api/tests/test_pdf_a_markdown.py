@@ -9,7 +9,9 @@ en el proceso aislado del trabajo, con Landlock, seccomp y los límites cuando c
 import asyncio
 import io
 import json
+import math
 import os
+import random
 import re
 import signal
 import struct
@@ -232,6 +234,52 @@ def test_sin_imagenes_devuelve_un_md_con_titulos_listas_y_tabla(tmp_path: Path) 
     assert CONTENIDO in texto
     assert texto.endswith("\n") and not texto.endswith("\n\n")
     assert "\n\n\n" not in texto
+
+
+def _foto(ancho: int = 300, alto: int = 225) -> pymupdf.Pixmap:
+    """Una «foto»: degradados suaves con algo de ruido, que en PNG pesa mucho más que en JPEG."""
+    azar = random.Random(1)
+    muestras = bytearray()
+    for y in range(alto):
+        for x in range(ancho):
+            for canal in range(3):
+                valor = 128 + 60 * math.sin(x / 17 + canal) + 40 * math.cos(y / 11)
+                muestras.append(max(0, min(255, int(valor + azar.gauss(0, 6)))))
+    return pymupdf.Pixmap(pymupdf.csRGB, ancho, alto, bytes(muestras), False)
+
+
+def _pintar_zona(pix: pymupdf.Pixmap) -> bytes | None:
+    documento = pymupdf.open()
+    pagina = documento.new_page()
+    zona = pymupdf.Rect(50, 50, 350, 275)
+    pagina.insert_image(zona, pixmap=pix)
+    return rapido._pintar(pymupdf, pagina, zona)
+
+
+def test_una_foto_se_guarda_en_jpeg_y_un_grafico_en_png() -> None:
+    foto = _pintar_zona(_foto())
+    assert foto is not None and foto.startswith(rapido._FIRMA_JPEG)
+    grafico = _pintar_zona(_pixmap(300, 225, True))
+    assert grafico is not None and grafico.startswith(FIRMA_PNG)
+
+
+def test_la_extension_de_la_imagen_sale_de_su_formato(tmp_path: Path) -> None:
+    imagenes = rapido._Imagenes(tmp_path / "parcial.zip")
+    assert imagenes.anadir(rapido._FIRMA_JPEG + b" jpeg") == "imagenes/imagen-001.jpg"
+    assert imagenes.anadir(FIRMA_PNG + b" png") == "imagenes/imagen-002.png"
+    imagenes.cerrar()
+
+
+def test_con_una_foto_el_zip_lleva_un_jpeg_enlazado(tmp_path: Path) -> None:
+    documento = pymupdf.open()
+    pagina = _pagina_con_texto(documento, f"<h1>Foto</h1><p>{CONTENIDO}</p>")
+    pagina.insert_image(pymupdf.Rect(100, 500, 400, 725), pixmap=_foto())
+    resultado = _convertir(tmp_path, documento.tobytes())
+
+    contenido = _zip(resultado.ruta)
+    assert set(contenido) == {"documento.md", "imagenes/imagen-001.jpg"}
+    assert contenido["imagenes/imagen-001.jpg"].startswith(rapido._FIRMA_JPEG)
+    assert "![](imagenes/imagen-001.jpg)" in contenido["documento.md"].decode("utf-8")
 
 
 def test_con_imagen_devuelve_un_zip_con_el_md_y_la_imagen(tmp_path: Path) -> None:
@@ -546,6 +594,20 @@ def test_por_la_cola_con_imagenes_da_un_zip(tmp_path: Path) -> None:
     texto = contenido["documento.md"].decode("utf-8")
     assert "![](imagenes/imagen-002.png)" in texto
     assert CONTENIDO in texto
+
+
+def test_por_la_cola_una_foto_sale_en_jpeg(tmp_path: Path) -> None:
+    """El JPEG también se codifica dentro del proceso aislado (Landlock, seccomp y topes)."""
+    documento = pymupdf.open()
+    pagina = _pagina_con_texto(documento, f"<h1>Foto</h1><p>{CONTENIDO}</p>")
+    pagina.insert_image(pymupdf.Rect(100, 500, 400, 725), pixmap=_foto())
+    trabajo = _por_la_cola(tmp_path / "trabajo", documento.tobytes())
+    assert trabajo.estado == "terminado", trabajo.codigo
+    assert isinstance(trabajo.resultado, Resultado)
+    assert _archivos(tmp_path / "trabajo") == {"entrada.pdf", "documento.zip"}
+    contenido = _zip(trabajo.resultado.ruta)
+    assert set(contenido) == {"documento.md", "imagenes/imagen-001.jpg"}
+    assert "![](imagenes/imagen-001.jpg)" in contenido["documento.md"].decode("utf-8")
 
 
 def test_por_la_cola_sin_imagenes_da_un_md(tmp_path: Path) -> None:
