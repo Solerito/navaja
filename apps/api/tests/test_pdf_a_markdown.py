@@ -720,6 +720,17 @@ def test_la_limpieza_neutraliza_el_marcado_del_pdf(cadena: str) -> None:
     _sin_marcado_activo(texto)
 
 
+@pytest.mark.parametrize("inicio", ["---", "\n\n---  ", "-----"])
+def test_un_guion_triple_al_principio_no_abre_propiedades(inicio: str) -> None:
+    texto = rapido._limpiar_markdown(f"{inicio}\ntitle: x\n---\nCuerpo\n").decode("utf-8")
+    assert texto.startswith(r"\---")
+    assert "\n---\n" in texto  # Más abajo, una línea horizontal sigue siendo lo que era.
+
+
+def test_una_lista_al_principio_no_se_toca() -> None:
+    assert rapido._limpiar_markdown("- uno\n- dos\n") == b"- uno\n- dos\n"
+
+
 def test_la_limpieza_respeta_el_markdown_que_genera_pymupdf4llm() -> None:
     barra = rapido._BARRA_EN_CELDA
     generado = (

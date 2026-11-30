@@ -155,6 +155,8 @@ _VARIABLES_DEL_MOTOR = (
     "XDG_STATE_HOME",
 )
 _LINEA_EN_BLANCO = re.compile(r"\s*")
+# Un `---` en la primera línea: Obsidian leería lo que sigue como propiedades (YAML).
+_PROPIEDADES = re.compile(r"-{3,}[ \t]*(?:\n|$)")
 # Cabeceras y pies de página.
 _CLASES_DE_CABECERA = frozenset({"page-header", "page-footer"})
 _CIFRAS = re.compile(r"\d+")
@@ -796,6 +798,8 @@ def _limpiar_markdown(texto: str, rutas_de_imagenes: Iterable[str] = ()) -> byte
             en_blanco = 0
         salida.append(linea)
     limpio = "\n".join(salida).strip("\n")
+    if _PROPIEDADES.match(limpio):
+        limpio = "\\" + limpio
     return (limpio + "\n").encode("utf-8", errors="replace")
 
 

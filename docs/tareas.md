@@ -133,7 +133,7 @@ Para la tarea 11 (validación) y la fase 2 (herramientas de servidor):
 Queda de la tarea 12 (PDF a Markdown):
 - El texto monoespaciado dentro de una celda de tabla sale como texto escapado, no como código en línea: PyMuPDF4LLM escribe las celdas durante el análisis, antes de que se marque el código.
 - Las URL sueltas del texto (`https://...`) no se escapan, y Obsidian las convierte en enlaces al pintar el `.md`.
-- Un `---` al principio del documento puede hacer que Obsidian lea lo que sigue como propiedades (YAML).
+- Hecho: un `---` al principio del documento sale escapado (`\---`), para que Obsidian no lea lo que sigue como propiedades (YAML).
 - Un PDF escaneado sale con un `.md` casi vacío y sin aviso, porque va sin OCR: el aviso es de la tarea 14.
 - Opcional: guardar las fotos como JPEG en vez de PNG, que pesarían bastante menos.
 
