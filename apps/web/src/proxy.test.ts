@@ -18,6 +18,8 @@ describe("proxy: solo pasan los ids del registro", () => {
     "/herramientas/%ZZ",
     "/herramientas/%E0%A4",
     "/herramientas/UNIR",
+    "/herramientas/%75nir",
+    "/herramientas/unir%2F",
   ])("rechaza %s", (ruta) => {
     expect(idPublicado(ruta)).toBe(false);
   });
