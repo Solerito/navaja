@@ -132,15 +132,15 @@ Para la tarea 11 (validación) y la fase 2 (herramientas de servidor):
 
 Queda de la tarea 12 (PDF a Markdown):
 - El texto monoespaciado dentro de una celda de tabla sale como texto escapado, no como código en línea: PyMuPDF4LLM escribe las celdas durante el análisis, antes de que se marque el código.
-- Las URL sueltas del texto (`https://...`) no se escapan, y Obsidian las convierte en enlaces al pintar el `.md`.
+- Decidido (2026-11-30): las URL sueltas del texto (`https://...`) se quedan como están. Obsidian las convierte en enlaces al pintar el `.md`, pero solo se abren si se pulsan: nada se carga al abrir el archivo, que es lo que promete la herramienta. Escaparlas (`https\://`) estropearía el texto que se copia.
 - Hecho: un `---` al principio del documento sale escapado (`\---`), para que Obsidian no lea lo que sigue como propiedades (YAML).
 - Un PDF escaneado sale con un `.md` casi vacío y sin aviso, porque va sin OCR: el aviso es de la tarea 14.
-- Opcional: guardar las fotos como JPEG en vez de PNG, que pesarían bastante menos.
+- Hecho: una imagen se guarda en JPEG (`.jpg`, calidad 85) si ocupa menos de la mitad que en PNG, lo que pasa con las fotos; los gráficos se quedan en PNG.
 
 Para la tarea 13 (salida para Obsidian, vista previa y copiar):
 - La vista previa pinta Markdown hecho con texto de un PDF ajeno. Aunque el servidor ya lo neutraliza, la vista previa debe sanearlo por su cuenta:
   - sin HTML crudo, salvo `<br>`, `<sup>`, `<u>` y `<mark>` sin atributos;
-  - imágenes solo con rutas que cumplan `^imagenes/imagen-\d{3}\.png$`, servidas como `blob:` desde el `.zip` ya descargado, nunca desde la red;
+  - imágenes solo con rutas que cumplan `^imagenes/imagen-\d{3}\.(png|jpg)$`, servidas como `blob:` con el tipo que corresponde a la extensión (`image/png` o `image/jpeg`) desde el `.zip` ya descargado, nunca desde la red;
   - los bloques de código como texto plano, sin mermaid ni fórmulas;
   - enlaces automáticos solo para `http` y `https`, con `rel="noopener noreferrer nofollow"`;
   - y la CSP con `img-src 'self' blob:`.
@@ -156,7 +156,7 @@ Aislamiento de los trabajos (hecho en la tarea 10; ver `docs/decisiones/0006-ais
 - Antes de desplegar (tarea 21), comprobar que el kernel del servidor y Docker lo permiten: la API debe arrancar sin la variable y registrar una ABI 6 o mayor.
 - El filtro de seccomp solo conoce x86_64 y aarch64. En otra arquitectura la API no arranca (desde el 2026-11-29), salvo con `NAVAJA_PERMITIR_SIN_LANDLOCK=1`: entonces el filtro no se pone (sigue el subreaper, que alcanza a los nietos mientras el proceso del trabajo vive) y la API lo avisa al arrancar.
 - Comprobado: con `--no-install-recommends` no faltan las fuentes estándar, porque `fonts-urw-base35` es dependencia obligatoria en Debian trixie (`ghostscript` → `libgs10` → `libgs10-common`). Solo queda fuera la recomendada `fonts-droid-fallback`, la fuente de reserva para chino, japonés y coreano sin incrustar; si hiciera falta, se añadiría a mano.
-- Opcional: usar `pidfd_open` y `pidfd_send_signal` en `matar_descendientes` para cerrar del todo la reutilización de un PID entre que se lee `/proc` y se manda la señal.
+- Decidido (2026-11-30): no se usa `pidfd_open` en `matar_descendientes`. Para que la señal fuera a otro proceso, un PID leído en `/proc` tendría que liberarse y volver a darse en los microsegundos hasta el `kill`. Linux reparte los PID en orden y no repite uno hasta dar la vuelta a `pid_max` (millones en 64 bits), y un descendiente muerto no suelta su PID hasta que alguien lo recoge. No compensa tocar el aislamiento por ese riesgo.
 
 Para la tarea 16 (proveedor de IA):
 - Está a medias en la rama `tarea/16-proveedor-ia` (commit `2496d30`, sin revisar ni documentar). Se retoma después de la tarea 15, cuando se haya elegido el modelo.

@@ -33,8 +33,8 @@ CONTENIDO = "Zarzaparrilla"
 NOMBRE = "expediente reservado ñandú 0042"
 PDF = {"Content-Type": "application/pdf"}
 # Lo único que puede haber en el `.zip`.
-ENTRADA_ZIP = re.compile(r"documento\.md|imagenes/imagen-\d{3}\.png")
-ENLACE_IMAGEN = re.compile(r"!\[\]\((imagenes/imagen-\d{3}\.png)\)")
+ENTRADA_ZIP = re.compile(r"documento\.md|imagenes/imagen-\d{3}\.(?:png|jpg)")
+ENLACE_IMAGEN = re.compile(r"!\[\]\((imagenes/imagen-\d{3}\.(?:png|jpg))\)")
 
 
 # --- PDF de prueba -------------------------------------------------------------------------------

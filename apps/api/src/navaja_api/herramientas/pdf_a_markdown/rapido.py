@@ -51,7 +51,7 @@ que genera PyMuPDF4LLM (`<br>`, `<sup>`, `<u>`, `<mark>`), y una línea que empi
 pie. Solo quedan activos lo que genera la herramienta, marcado en origen con no-caracteres de
 Unicode (`_MARCAS`) que antes se quitan de todo el texto del PDF:
 
-- las líneas de imagen `![](imagenes/imagen-NNN.png)`, con rutas que están en el `.zip`;
+- las líneas de imagen `![](imagenes/imagen-NNN.png)` (o `.jpg`), con rutas que están en el `.zip`;
 - las `|` que separan las celdas de una tabla (las de dentro de una celda van escapadas);
 - los bloques de código (texto monoespaciado): su contenido va tal cual, entre vallas de acentos
   graves más largas que cualquier serie de acentos de dentro, y sin lenguaje (Dataview solo
@@ -59,14 +59,16 @@ Unicode (`_MARCAS`) que antes se quitan de todo el texto del PDF:
 - el código en línea: igual, entre delimitadores más largos que lo de dentro. Si empieza por
   `=` o `$=` (una consulta de Dataview), sale como texto normal, escapado.
 
-Imágenes: el modelo marca las zonas de imagen (fotos, gráficos, fórmulas) y aquí se pinta cada
-una a 150 ppp como mucho, con nombres fijos (`imagenes/imagen-001.png`...), nunca sacados del
-PDF. Se saltan las diminutas y las de un solo color; las repetidas (un logotipo en cada página)
-se guardan una vez. Con topes de número, de píxeles por imagen y de bytes entre todas. Con los
-topes llenos ya no se pinta ninguna, salvo las que parecen repetidas de una guardada (imágenes del
-PDF de las mismas dimensiones y la misma zona), que se pintan para confirmarlo. Lo que no cabe (o
-no se puede pintar, por ejemplo una imagen enorme que no cabe en la memoria del trabajo) se deja
-fuera y el resultado lleva el aviso `imagenes-omitidas`.
+Imágenes: el modelo marca las zonas de imagen (fotos, gráficos, fórmulas) y aquí se pinta cada una
+a 150 ppp como mucho, con nombres fijos (`imagenes/imagen-001.png`...), nunca sacados del PDF. Se
+guarda en JPEG (`.jpg`) solo si ocupa menos de la mitad que en PNG, lo que pasa con las fotos; los
+gráficos y los dibujos, con colores planos, se quedan en PNG. Se saltan las diminutas y las de un
+solo color; las repetidas (un logotipo en cada página) se guardan una vez. Con topes de número, de
+píxeles por imagen y de bytes entre todas. Con los topes llenos ya no se pinta ninguna, salvo las
+que parecen repetidas de una guardada (imágenes del PDF de las mismas dimensiones y la misma zona),
+que se pintan para confirmarlo. Lo que no cabe (o no se puede pintar, por ejemplo una imagen enorme
+que no cabe en la memoria del trabajo) se deja fuera y el resultado lleva el aviso
+`imagenes-omitidas`.
 
 Tiempo: el trabajo para antes de que lo mate el servidor (`MARGEN_TIEMPO_S`), borra lo escrito
 a medias y responde `tiempo-agotado`. En POSIX, con una alarma (`SIGALRM`), que corta también a
@@ -112,6 +114,10 @@ MARGEN_TIEMPO_S = MARGEN_S
 
 # Imágenes.
 DPI_IMAGENES = 150
+# JPEG solo si ocupa menos de esta fracción del PNG (fotos), con esta calidad.
+FRACCION_JPEG = 0.5
+CALIDAD_JPEG = 85
+_FIRMA_JPEG = b"\xff\xd8\xff"
 MINIMO_LADO_PT = 24
 """Una zona de imagen más estrecha o más baja que esto (unos 8 mm) no se extrae: iconos,
 viñetas y filetes."""
@@ -579,21 +585,23 @@ class _Imagenes:
         imagen, que no cuenta para los topes."""
         return clave is not None and clave in self._claves
 
-    def anadir(self, png: bytes, clave: object = None) -> str | None:
-        """Guarda la imagen y devuelve su ruta relativa, o `None` si no cabe en los topes."""
-        huella = hashlib.sha256(png).digest()
+    def anadir(self, datos: bytes, clave: object = None) -> str | None:
+        """Guarda la imagen (PNG o JPEG, de `_pintar`) y devuelve su ruta relativa, o `None`
+        si no cabe en los topes."""
+        huella = hashlib.sha256(datos).digest()
         ruta = self._por_huella.get(huella)
         if ruta is None:
-            if self.llena() or self.bytes + len(png) > MAXIMO_BYTES_IMAGENES:
+            if self.llena() or self.bytes + len(datos) > MAXIMO_BYTES_IMAGENES:
                 self.omitidas = True
                 return None
             if self.zip is None:
                 self.zip = zipfile.ZipFile(self.parcial, "w")
             self.cantidad += 1
-            ruta = f"{CARPETA_IMAGENES}/imagen-{self.cantidad:03d}.png"
-            # PNG ya va comprimido: se guarda tal cual.
-            self.zip.writestr(_entrada_zip(ruta), png, compress_type=zipfile.ZIP_STORED)
-            self.bytes += len(png)
+            extension = "jpg" if datos.startswith(_FIRMA_JPEG) else "png"
+            ruta = f"{CARPETA_IMAGENES}/imagen-{self.cantidad:03d}.{extension}"
+            # PNG y JPEG ya van comprimidos: se guardan tal cual.
+            self.zip.writestr(_entrada_zip(ruta), datos, compress_type=zipfile.ZIP_STORED)
+            self.bytes += len(datos)
             self._por_huella[huella] = ruta
             self.rutas.add(ruta)
         if clave is not None:
@@ -619,9 +627,9 @@ def _de_un_color(muestras: bytes, componentes: int) -> bool:
 
 
 def _pintar(pymupdf: ModuleType, pagina: Any, zona: Any, giro: int = 0) -> bytes | None:
-    """La zona de la página en PNG, a `DPI_IMAGENES` como mucho y sin pasar de
-    `MAXIMO_PIXELES_IMAGEN`, girada `giro` grados (como se ve la página); `None` si sale de un
-    solo color (nada que ver)."""
+    """La zona de la página en PNG, o en JPEG si ocupa menos de `FRACCION_JPEG` del PNG (una
+    foto), a `DPI_IMAGENES` como mucho y sin pasar de `MAXIMO_PIXELES_IMAGEN`, girada `giro`
+    grados (como se ve la página); `None` si sale de un solo color (nada que ver)."""
     escala = DPI_IMAGENES / 72
     pixeles = zona.width * zona.height * escala**2
     if pixeles > MAXIMO_PIXELES_IMAGEN:
@@ -631,14 +639,16 @@ def _pintar(pymupdf: ModuleType, pagina: Any, zona: Any, giro: int = 0) -> bytes
     imagen = pagina.get_pixmap(matrix=matriz, clip=zona, alpha=False, colorspace=pymupdf.csRGB)
     if imagen.width < 1 or imagen.height < 1 or _de_un_color(imagen.samples, imagen.n):
         return None
-    return imagen.tobytes("png")
+    png = imagen.tobytes("png")
+    jpeg = imagen.tobytes("jpg", jpg_quality=CALIDAD_JPEG)
+    return jpeg if len(jpeg) < len(png) * FRACCION_JPEG else png
 
 
 def _clave_de_zona(zona: Any, imagenes_de_pagina: list[dict[str, Any]]) -> object:
     """El tamaño de la zona y las dimensiones (ancho, alto, componentes de color y bits por
     componente) de las imágenes del PDF que caen en ella, o `None` si no tiene ninguna (un
     dibujo: no se puede saber si es igual a otro sin pintarlo). Es una pista barata: si dos
-    zonas la comparten, se pinta la segunda y la huella del PNG dice si es la misma."""
+    zonas la comparten, se pinta la segunda y la huella de lo guardado dice si es la misma."""
     dimensiones = tuple(
         sorted(
             (
