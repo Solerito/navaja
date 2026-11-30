@@ -82,7 +82,7 @@ Sin tarea asignada:
 - Cuando exista `/privacidad`, la etiqueta de privacidad debe enlazar a esa página.
 - Una URL con `%` mal formado (`/herramientas/%ZZ`) da 500 en Next en vez de 400 o 404. Detrás de Caddy sale la página de error con el 500.
 - Si algún día hay acciones de servidor, la sustitución de los 5xx de la web en Caddy debe limitarse a respuestas `Content-Type: text/html`.
-- Opcional: borrar npm, npx y corepack de la imagen final de la web, que no los usa.
+- Hecho: la imagen final de la web borra npm, npx, corepack y yarn, que no usa; `infraestructura.test.ts` lo comprueba.
 - Mientras sale «Procesando…» no hay botón de cancelar. El flujo ya acepta una señal de cancelación (unir termina su worker al recibirla), pero la interfaz no la ofrece.
 - Las miniaturas de PDF escaneados con imágenes JPX o JBIG2 pueden salir vacías, y algún texto con fuentes no incrustadas, con otra fuente: pdf.js va sin los descodificadores wasm ni los datos de fuentes, para no pedir nada a la red (ver la [decisión 0004](decisiones/0004-unir-con-cantoo-pdf-lib.md)). La unión no se ve afectada.
 - Turbopack copia también el `.ts` original de los workers (`worker.ts` y `pdf-worker.ts` de unir) a `/_next/static/media`. Es código del repo, que es público, así que no expone nada, pero son archivos que se sirven sin necesidad.

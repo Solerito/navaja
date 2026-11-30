@@ -283,6 +283,24 @@ describe("puertos entre archivos", () => {
 });
 
 describe("imagen de la web", () => {
+  it("la etapa final borra npm, npx, corepack y yarn", () => {
+    const borrado = etapaFinal("apps/web/Dockerfile")
+      .filter((i) => i.nombre === "RUN")
+      .map((i) => i.args)
+      .join(" ");
+    for (const ruta of [
+      "/usr/local/lib/node_modules",
+      "/opt/yarn-*",
+      "/usr/local/bin/npm",
+      "/usr/local/bin/npx",
+      "/usr/local/bin/corepack",
+      "/usr/local/bin/yarn",
+      "/usr/local/bin/yarnpkg",
+    ]) {
+      expect(borrado).toContain(ruta);
+    }
+  });
+
   it("el contexto deja fuera secretos y dependencias locales", () => {
     const reglas = lineasYaml(leer("apps/web/.dockerignore"));
     for (const regla of [".env", ".env.*", "node_modules/", ".next/"]) {

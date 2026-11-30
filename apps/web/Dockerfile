@@ -37,6 +37,9 @@ ENV NODE_ENV=production \
     HOSTNAME=0.0.0.0
 # Los archivos quedan de root y el proceso corre como `node` (uid 1000, ya
 # existe en la imagen): puede leer su código pero no cambiarlo.
+# La imagen solo arranca `node server.js`: fuera npm, npx, corepack y yarn,
+# que no se usan y solo suman código que se podría ejecutar.
+RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* \n    && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \n       /usr/local/bin/yarn /usr/local/bin/yarnpkg
 COPY --from=construccion /app/.next/standalone ./
 COPY --from=construccion /app/.next/static ./.next/static
 COPY --from=construccion /app/public ./public
