@@ -171,6 +171,18 @@ async def consultar_trabajo(request: Request, id_trabajo: str) -> Response:
     return JSONResponse(_estado(trabajo), headers=_SIN_CACHE)
 
 
+@router.delete("/{id_trabajo}")
+async def cancelar_trabajo(request: Request, id_trabajo: str) -> Response:
+    """Para el trabajo si sigue en marcha y borra su carpeta, también con el resultado listo.
+    Lo usa el botón de cancelar de la web. Con la descarga empezada ya no lo encuentra: la
+    propia descarga lo borra al terminar."""
+    trabajo = _buscar(request, id_trabajo)
+    if trabajo is None:
+        return _error(404, "trabajo-no-encontrado")
+    _gestor(request).borrar(trabajo.id)
+    return Response(status_code=204, headers=_SIN_CACHE)
+
+
 class DescargaUnica(FileResponse):
     """El archivo entero, una sola vez, y después se borra el trabajo pase lo que pase.
 

@@ -50,6 +50,7 @@ type Respuesta = Response | (() => Response | Promise<Response>);
 
 interface Llamada {
   url: string;
+  metodo?: string;
   senal?: AbortSignal | null;
   cabeceras: Headers;
 }
@@ -74,6 +75,7 @@ function servidor(
     vi.fn(async (url: string, init?: RequestInit) => {
       llamadas.push({
         url,
+        metodo: init?.method,
         senal: init?.signal,
         cabeceras: new Headers(init?.headers),
       });
@@ -384,8 +386,17 @@ describe("flujo de servidor: ocultar la página a mitad de la subida", () => {
     ).toBe(null);
     expect(document.body.textContent).not.toContain("informe");
     // Lo que saliera después de ocultar iba con la señal cancelada: un `fetch`
-    // de verdad ni llega a la red. Y la descarga única no se ha gastado.
-    expect(s.llamadas.slice(1).every(({ senal }) => senal?.aborted)).toBe(true);
+    // de verdad ni llega a la red. Y la descarga única no se ha gastado. Solo
+    // sale, una vez, la petición que borra en el servidor el trabajo creado.
+    const despues = s.llamadas.slice(1);
+    expect(
+      despues.filter(({ metodo }) => metodo === "DELETE").map(({ url }) => url),
+    ).toEqual([`/api/trabajos/${ID_1}`]);
+    expect(
+      despues
+        .filter(({ metodo }) => metodo !== "DELETE")
+        .every(({ senal }) => senal?.aborted),
+    ).toBe(true);
     expect(
       s.de(`${ID_1}/resultado`).filter(({ senal }) => !senal?.aborted),
     ).toHaveLength(0);

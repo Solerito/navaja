@@ -150,6 +150,8 @@ export const textos = {
     resultadoListo: "Tu archivo está listo para descargar.",
     descargar: "Descargar",
     empezarDeNuevo: "Empezar de nuevo",
+    cancelar: "Cancelar",
+    cancelado: "Cancelado. Los archivos siguen elegidos.",
     tituloError: "No se ha podido procesar",
     /** En qué punto va un trabajo del servidor; se lee bajo «Procesando…». */
     etapas: {
@@ -179,7 +181,7 @@ export const textos = {
     etiquetas: {
       navegador: "Se procesa en tu navegador. El archivo no sale de tu equipo.",
       servidor:
-        "Se procesa en nuestro servidor. El archivo y el resultado se borran al descargarlo o, como mucho, a los 15 minutos.",
+        "Se procesa en nuestro servidor. El archivo y el resultado se borran al descargarlo, al cancelar o, como mucho, a los 15 minutos.",
       "servidor-ia": "Se envía a un servicio externo de IA.",
     } satisfies Record<Donde, string>,
   },

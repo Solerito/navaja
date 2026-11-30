@@ -147,6 +147,31 @@ describe("flujo de servidor: comprimir", () => {
     expect(screen.getByText("original.pdf")).toBeTruthy();
   });
 
+  it("cancelar para el trabajo, lo borra en el servidor y deja el archivo elegido", async () => {
+    const usuario = userEvent.setup();
+    const falso = servidorFalso([estado("en-cola")]);
+    render(<FlujoHerramienta id="comprimir" />);
+    await subirYProcesar(usuario);
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe(
+        textos.flujo.etapas["en-cola"],
+      ),
+    );
+
+    await usuario.click(
+      screen.getByRole("button", { name: textos.flujo.cancelar }),
+    );
+
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(botonProcesar().disabled).toBe(false);
+    expect(screen.getByRole("status").textContent).toBe(textos.flujo.cancelado);
+    expect(document.activeElement).toBe(campoDeArchivos());
+    const borrados = falso.mock.calls.filter(
+      ([, init]) => init?.method === "DELETE",
+    );
+    expect(borrados.map(([url]) => url)).toEqual([URL_TRABAJO]);
+  });
+
   it("mientras espera en la cola lo dice, y luego termina", async () => {
     const usuario = userEvent.setup();
     servidorFalso([estado("en-cola"), estado("terminado")]);

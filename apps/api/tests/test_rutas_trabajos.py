@@ -142,6 +142,40 @@ def test_id_desconocido_404(cliente: TestClient, id_trabajo: str) -> None:
         )
 
 
+@pytest.mark.parametrize("id_trabajo", [nuevo_id(), "no-existe", "a" * 200])
+def test_cancelar_un_id_desconocido_404(cliente: TestClient, id_trabajo: str) -> None:
+    respuesta = cliente.delete(f"/api/trabajos/{id_trabajo}")
+    assert (respuesta.status_code, respuesta.json()) == (404, {"codigo": "trabajo-no-encontrado"})
+
+
+def test_cancelar_un_trabajo_en_cola_lo_saca_y_borra_su_carpeta(
+    cliente: TestClient, base: Path, pdf: bytes
+) -> None:
+    _parar_cola(cliente)
+    id_trabajo = cliente.post(URL, content=pdf, headers=PDF).json()["id"]
+    assert _carpetas(base) != []
+
+    respuesta = cliente.delete(f"/api/trabajos/{id_trabajo}")
+    assert respuesta.status_code == 204
+    assert respuesta.headers["cache-control"] == "no-store"
+    assert _carpetas(base) == []
+    # Su hueco sigue apartado hasta que un trabajador lo saque de la cola (ver `test_cola_llena`).
+    assert _gestor(cliente)._cola._ocupados == 1  # type: ignore[union-attr]
+    assert cliente.get(f"/api/trabajos/{id_trabajo}").status_code == 404
+    assert cliente.delete(f"/api/trabajos/{id_trabajo}").status_code == 404
+
+
+def test_cancelar_un_trabajo_terminado_borra_el_resultado(
+    cliente: TestClient, base: Path, pdf: bytes
+) -> None:
+    id_trabajo = cliente.post(URL, content=pdf, headers=PDF).json()["id"]
+    assert _esperar_fin(cliente, id_trabajo)["estado"] == "terminado"
+
+    assert cliente.delete(f"/api/trabajos/{id_trabajo}").status_code == 204
+    assert _carpetas(base) == []
+    assert cliente.get(f"/api/trabajos/{id_trabajo}/resultado").status_code == 404
+
+
 def test_un_pdf_falso_acaba_en_error_y_se_borra_en_el_momento(
     cliente: TestClient, base: Path
 ) -> None:
@@ -300,7 +334,7 @@ def test_sin_la_variable_la_herramienta_de_ejemplo_no_esta_publicada(
         ("GET", "/api/no-existe", 404, "ruta-no-encontrada"),
         ("GET", "/api/trabajos/a/b/c", 404, "ruta-no-encontrada"),
         ("GET", "/api/trabajos", 405, "metodo-no-admitido"),
-        ("DELETE", f"/api/trabajos/{nuevo_id()}", 405, "metodo-no-admitido"),
+        ("PUT", f"/api/trabajos/{nuevo_id()}", 405, "metodo-no-admitido"),
         ("POST", "/api/salud", 405, "metodo-no-admitido"),
     ],
 )
