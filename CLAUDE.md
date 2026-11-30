@@ -72,7 +72,7 @@ CI, en `.github/workflows/ci.yml`: `Web` (`npm run verificar`) y `API` (ruff y p
 - Las pruebas de componentes usan happy-dom con `// @vitest-environment happy-dom` al principio de cada archivo; el resto se ejecuta en `node`.
 - Las páginas dinámicas que salen del registro llevan `ensureStatic = "navigation"`, porque `dynamicParams = false` no es compatible con `cacheComponents`.
 - Con `cacheComponents`, Next oculta las páginas con `<Activity>` en vez de desmontarlas: un componente con estado del usuario lo deja a cero en la limpieza de un `useLayoutEffect`.
-- `src/proxy.ts` deja pasar bajo `/herramientas/` solo los ids del registro (decodificados) y reescribe el resto a `/no-encontrada`: 404 con título y una sola entrada en la caché de Next. Importa el registro, así que lo que importa `index.ts` de cada herramienta tiene que poder cargarse también ahí.
+- `src/proxy.ts` deja pasar bajo `/herramientas/` solo los ids del registro, comparados sin decodificar, y reescribe el resto a `/no-encontrada`: 404 con título y una sola entrada en la caché de Next. Importa el registro, así que lo que importa `index.ts` de cada herramienta tiene que poder cargarse también ahí.
 - El título de la pestaña sale de la plantilla `textos.sitio.plantillaTitulo` en `layout.tsx`; cada página da solo su parte.
 - La prueba `src/textos/sin-textos-sueltos.test.ts` falla si hay texto visible fuera de `es.ts`.
 - `ports` solo en `infra/compose.override.yaml`, y siempre con `127.0.0.1:` delante. Nunca en `compose.yaml`: Compose suma las listas al fusionar y acabarían publicados en producción.
