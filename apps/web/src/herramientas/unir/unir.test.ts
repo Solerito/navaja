@@ -314,11 +314,25 @@ describe("unir no arrastra datos privados de los originales", () => {
 });
 
 async function pdfConCampo(nombre: string, valor: string): Promise<File> {
+  return pdfConCampos([[nombre, valor]]);
+}
+
+/** Un PDF de una página con un campo de texto por cada par nombre-valor. */
+async function pdfConCampos(
+  campos: readonly (readonly [string, string])[],
+): Promise<File> {
   const documento = await PDFDocument.create();
   const pagina = documento.addPage([300, 400]);
-  const campo = documento.getForm().createTextField(nombre);
-  campo.setText(valor);
-  campo.addToPage(pagina, { x: 10, y: 10, width: 100, height: 20 });
+  for (const [indice, [nombre, valor]] of campos.entries()) {
+    const campo = documento.getForm().createTextField(nombre);
+    campo.setText(valor);
+    campo.addToPage(pagina, {
+      x: 10,
+      y: 10 + 30 * indice,
+      width: 100,
+      height: 20,
+    });
+  }
   const bytes = await documento.save();
   return new File([bytes as Uint8Array<ArrayBuffer>], "formulario.pdf", {
     type: "application/pdf",
@@ -474,6 +488,35 @@ describe("formularios al unir", () => {
       ["nombre", "primero"],
       ["nombre_2", "segundo"],
       ["otro", "tercero"],
+    ]);
+  });
+
+  it("el nombre renombrado no choca con otro campo del mismo archivo", async () => {
+    const resultado = await ejecutarHerramienta(
+      unir,
+      [
+        await pdfConCampo("nombre", "primero"),
+        await pdfConCampos([
+          ["nombre", "segundo"],
+          ["nombre_2", "tercero"],
+        ]),
+      ],
+      {},
+    );
+    const formulario = (
+      await PDFDocument.load(await resultado.datos.arrayBuffer())
+    ).getForm();
+    const nombres = formulario.getFields().map((campo) => campo.getName());
+    expect(new Set(nombres).size).toBe(nombres.length);
+    expect(
+      nombres.map((nombre) => [
+        nombre,
+        formulario.getTextField(nombre).getText(),
+      ]),
+    ).toEqual([
+      ["nombre", "primero"],
+      ["nombre_3", "segundo"],
+      ["nombre_2", "tercero"],
     ]);
   });
 
