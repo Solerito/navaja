@@ -288,6 +288,28 @@ describe("ejecutarEnServidor", () => {
     const llamadas = falso.mock.calls.length;
     await new Promise((resolver) => setTimeout(resolver, 80));
     expect(falso.mock.calls.length).toBe(llamadas);
+    // Y pide al servidor que lo pare y lo borre, una sola vez.
+    const borrados = falso.mock.calls.filter(
+      ([, init]) => init?.method === "DELETE",
+    );
+    expect(borrados).toHaveLength(1);
+    expect(borrados[0][0]).toBe(`/api/trabajos/${ID}`);
+    expect(borrados[0][1]).toMatchObject({ keepalive: true });
+  });
+
+  it("si termina bien no pide borrar nada", async () => {
+    const falso = servidorFalso([estado("terminado")]);
+    const controlador = new AbortController();
+    await ejecutarEnServidor(
+      comprimir,
+      [crearPdfDePrueba()],
+      comprimir.opcionesPorDefecto,
+      { senal: controlador.signal },
+    );
+    controlador.abort();
+    expect(falso.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(
+      false,
+    );
   });
 
   it("cancelado antes de empezar no llama al servidor", async () => {

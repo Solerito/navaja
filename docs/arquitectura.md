@@ -93,6 +93,7 @@ Un trabajo es un PDF subido que procesa una herramienta de servidor. Todo vive e
 | `POST /api/trabajos?herramienta=<id>` | Crea el trabajo y responde 202 con su `id` y su estado. El cuerpo es el PDF tal cual, con `Content-Type: application/pdf`; las opciones, si las hay, van como objeto JSON en la cabecera `X-Navaja-Opciones`. |
 | `GET /api/trabajos/{id}` | Estado: `en-cola`, `procesando`, `terminado` o `error`, con su `donde`, su `progreso` (hoy ninguna herramienta lo da), si ha fallado, su `codigo` y, si ha terminado, su `aviso` (o `null`). |
 | `GET /api/trabajos/{id}/resultado` | Descarga el resultado como adjunto, una sola vez. |
+| `DELETE /api/trabajos/{id}` | Cancela: para el trabajo si sigue en marcha y borra su carpeta, también con el resultado listo. Responde 204. La web lo manda con `keepalive` al pulsar «Cancelar» o al ir a otra página de la web. Al cerrar o recargar la pestaña no sale: el trabajo caduca. Un trabajo cancelado en cola guarda su hueco hasta que un trabajador lo saca. |
 
 - Un trabajo lleva un solo archivo: las herramientas de servidor previstas (comprimir y Markdown) reciben uno. El nombre del archivo no llega al servidor; la descarga lleva el nombre que fija la herramienta.
 - El id son 256 bits al azar y es la única llave del resultado. Por eso no aparece en ningún registro.
@@ -151,6 +152,7 @@ Los demás códigos de la herramienta llegan en el estado de un trabajo con `err
 - Un presupuesto de bytes evita que se llene la carpeta de trabajos: cada subida aparta su tope al empezar, se ajusta a lo recibido y después al tamaño del resultado. Lo que escribe un trabajo mientras se procesa (los temporales de Ghostscript, el `.zip` a medias de `pdf-a-markdown`) aún no cuenta: queda el margen del tmpfs (apuntado en `docs/tareas.md`).
 - Se borra:
   - al descargar el resultado, en cuanto acaba la respuesta;
+  - al cancelar desde la web (`DELETE /api/trabajos/{id}`): si se está procesando, se mata;
   - en cuanto un trabajo falla o una subida se rechaza o se corta (el trabajo con `error` se queda en memoria, sin archivos, para que la web vea su código);
   - la entrada, en cuanto el trabajo termina bien: solo queda el resultado;
   - por caducidad, contada desde la subida y no desde el final, esté el trabajo como esté (si se está procesando, se mata). La limpieza pasa cada 30 segundos, y la API no arranca si la caducidad más ese intervalo pasan de 15 minutos;
@@ -175,7 +177,7 @@ La herramienta de ejemplo de servidor, que solo copia el PDF, se publica únicam
 
 - Cada herramienta lleva una de estas etiquetas, según dónde se procese:
   - «Se procesa en tu navegador. El archivo no sale de tu equipo.»
-  - «Se procesa en nuestro servidor. El archivo y el resultado se borran al descargarlo o, como mucho, a los 15 minutos.»
+  - «Se procesa en nuestro servidor. El archivo y el resultado se borran al descargarlo, al cancelar o, como mucho, a los 15 minutos.»
   - «Se envía a un servicio externo de IA.»
 - El modo Preciso exige marcar una casilla de consentimiento.
 - Los registros solo guardan herramienta, tamaño, páginas, duración y resultado.

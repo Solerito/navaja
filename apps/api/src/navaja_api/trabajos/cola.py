@@ -179,7 +179,8 @@ class ColaEnMemoria:
         self._reloj = reloj
         self._contexto = multiprocessing.get_context("spawn")
         self._pendientes: asyncio.Queue[Trabajo] = asyncio.Queue()
-        # En cola o procesándose, sin contar los cancelados.
+        # En cola o procesándose. Un cancelado que sigue en `_pendientes` cuenta hasta que un
+        # trabajador lo saca: si no, crear y cancelar en bucle haría crecer la cola sin tope.
         self._ocupados = 0
         self._procesos: dict[str, BaseProcess] = {}
         self._trabajadores: list[asyncio.Task[None]] = []
@@ -202,8 +203,7 @@ class ColaEnMemoria:
             return
         trabajo.cancelado = True
         if trabajo.estado == "en-cola":
-            # Sigue en la cola de asyncio; el trabajador lo saltará sin contarlo.
-            self._ocupados -= 1
+            # Sigue en la cola de asyncio: deja su hueco cuando el trabajador lo saque.
             return
         proceso = self._procesos.get(trabajo.id)
         if proceso is not None:
@@ -228,6 +228,7 @@ class ColaEnMemoria:
         while True:
             trabajo = await self._pendientes.get()
             if trabajo.cancelado:
+                self._ocupados -= 1
                 continue
             trabajo.estado = "procesando"
             inicio = self._reloj()

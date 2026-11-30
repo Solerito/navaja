@@ -7,7 +7,7 @@ import { EtiquetaPrivacidad } from "./etiqueta-privacidad";
 const TEXTOS_DEL_PLAN: Record<Donde, string> = {
   navegador: "Se procesa en tu navegador. El archivo no sale de tu equipo.",
   servidor:
-    "Se procesa en nuestro servidor. El archivo y el resultado se borran al descargarlo o, como mucho, a los 15 minutos.",
+    "Se procesa en nuestro servidor. El archivo y el resultado se borran al descargarlo, al cancelar o, como mucho, a los 15 minutos.",
   "servidor-ia": "Se envía a un servicio externo de IA.",
 };
 

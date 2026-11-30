@@ -318,11 +318,25 @@ function esperar(ms: number, senal?: AbortSignal): Promise<void> {
 }
 
 /**
+ * Pide al servidor que pare el trabajo y borre su carpeta. Sin esperar la
+ * respuesta ni avisar de fallos: si no llega, el trabajo caduca igual.
+ * `keepalive` hace que se envíe aunque el usuario esté saliendo de la página.
+ */
+export function cancelarTrabajo(id: string): void {
+  fetch(`${BASE}/${comprobarId(id)}`, {
+    method: "DELETE",
+    keepalive: true,
+    cache: "no-store",
+  }).catch(() => {});
+}
+
+/**
  * Ejecuta una herramienta de servidor (la interfaz llega aquí a través de
  * `ejecutarHerramienta`): valida la entrada igual, sube el archivo,
  * pregunta por el estado hasta que termina y descarga el resultado (una sola
- * vez: el servidor lo borra al servirlo). Al cancelar deja de preguntar; el
- * servidor borra el trabajo al caducar. Falla siempre con `ErrorHerramienta`.
+ * vez: el servidor lo borra al servirlo). Al cancelar deja de preguntar y pide
+ * al servidor que pare el trabajo y lo borre (`cancelarTrabajo`); si esa
+ * petición no llega, lo borra al caducar. Falla siempre con `ErrorHerramienta`.
  */
 export async function ejecutarEnServidor<Opciones>(
   herramienta: HerramientaServidor<Opciones>,
@@ -332,6 +346,7 @@ export async function ejecutarEnServidor<Opciones>(
 ): Promise<Resultado> {
   const { senal, avisarEtapa, avisarProgreso } = contexto;
   const intervalo = contexto.intervaloMs ?? INTERVALO_CONSULTA_MS;
+  let alCancelar: (() => void) | null = null;
   try {
     senal?.throwIfAborted();
     // El tipo ya lo impide; esto cubre llamadas desde código sin tipos.
@@ -355,6 +370,11 @@ export async function ejecutarEnServidor<Opciones>(
       opciones,
       senal,
     );
+    alCancelar = () => cancelarTrabajo(id);
+    if (senal?.aborted) {
+      alCancelar();
+    }
+    senal?.addEventListener("abort", alCancelar, { once: true });
     let aviso: Aviso | null;
     for (;;) {
       const estado = await consultarEstado(id, senal);
@@ -376,5 +396,9 @@ export async function ejecutarEnServidor<Opciones>(
     return aviso === null ? resultado : { ...resultado, aviso };
   } catch (error) {
     throw comoErrorHerramienta(error, senal);
+  } finally {
+    if (alCancelar !== null) {
+      senal?.removeEventListener("abort", alCancelar);
+    }
   }
 }

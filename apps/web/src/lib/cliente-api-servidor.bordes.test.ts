@@ -236,11 +236,15 @@ describe("ejecutarEnServidor: después de terminar o de cancelar", () => {
     // La subida tarda; el `fetch` falso no hace caso de la señal (como una
     // respuesta que ya venía de camino).
     let responder: (r: Response) => void = () => {};
-    const llamadas: { url: string; senal?: AbortSignal | null }[] = [];
+    const llamadas: {
+      url: string;
+      metodo?: string;
+      senal?: AbortSignal | null;
+    }[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string, init?: RequestInit) => {
-        llamadas.push({ url, senal: init?.signal });
+        llamadas.push({ url, metodo: init?.method, senal: init?.signal });
         if (init?.method === "POST") {
           return new Promise<Response>((resolver) => {
             responder = resolver;
@@ -262,10 +266,17 @@ describe("ejecutarEnServidor: después de terminar o de cancelar", () => {
     responder(json({ id: ID, estado: "en-cola", donde: "servidor" }, 202));
     expect(await promesa).toBe("cancelado");
     await dejarPasarMucho();
-    // Ninguna petición sale con la señal sin cancelar después de la subida (un
-    // `fetch` de verdad con la señal cancelada ni llega a la red).
+    // Ninguna consulta sale con la señal sin cancelar después de la subida (un
+    // `fetch` de verdad con la señal cancelada ni llega a la red). Solo sale,
+    // una vez, la que pide al servidor borrar el trabajo que sí se creó.
     const despues = llamadas.slice(1);
-    expect(despues.every(({ senal }) => senal?.aborted === true)).toBe(true);
+    const borrados = despues.filter(({ metodo }) => metodo === "DELETE");
+    expect(borrados.map(({ url }) => url)).toEqual([`/api/trabajos/${ID}`]);
+    expect(
+      despues
+        .filter(({ metodo }) => metodo !== "DELETE")
+        .every(({ senal }) => senal?.aborted === true),
+    ).toBe(true);
     expect(etapas[0]).toBe("subiendo");
   });
 
