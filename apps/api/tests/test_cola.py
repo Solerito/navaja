@@ -215,11 +215,20 @@ def test_cola_llena(entorno: _Entorno) -> None:
         assert not cola.hay_sitio()
         with pytest.raises(ColaLlena):
             cola.encolar(tercero)
-        # Cancelar uno en cola deja sitio.
+        # Cancelar uno en cola no deja sitio hasta que un trabajador lo saca: si no, crear y
+        # cancelar en bucle llenaría la cola de asyncio sin tope.
         cola.cancelar(primero)
-        assert cola.hay_sitio()
-        cola.encolar(tercero)
         assert not cola.hay_sitio()
+        with pytest.raises(ColaLlena):
+            cola.encolar(tercero)
+        await cola.iniciar()
+        try:
+            await _esperar(cola.hay_sitio)
+            assert cola._pendientes.empty()
+            cola.encolar(tercero)
+            assert not cola.hay_sitio()
+        finally:
+            await cola.detener()
 
     asyncio.run(escenario())
 

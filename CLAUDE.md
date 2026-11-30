@@ -24,7 +24,7 @@ El diseño y sus motivos están en `docs/arquitectura.md`; las tareas, en `docs/
 ## Privacidad (es la promesa del proyecto)
 - Lo que se pueda procesar en el navegador no sale del equipo del usuario.
 - El servidor no registra nombres de archivo ni contenido. Solo: herramienta, tamaño, páginas, duración y resultado.
-- Los temporales viven en la carpeta del trabajo, en memoria, y se borran al descargar, a los 15 minutos y al arrancar.
+- Los temporales viven en la carpeta del trabajo, en memoria, y se borran al descargar, al cancelar, a los 15 minutos y al arrancar.
 - La web no carga nada de terceros. El servidor solo llama al proveedor de IA en el modo Preciso y con consentimiento.
 - La interfaz dice exactamente lo que hace el código.
 

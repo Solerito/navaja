@@ -330,6 +330,15 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
     }
   }
 
+  /** Para lo que esté en marcha (en el servidor, también lo borra) y vuelve a la elección con los mismos archivos. */
+  function cancelar() {
+    controlador.current?.abort();
+    controlador.current = null;
+    focoPendiente.current = "eligiendo";
+    anunciar(textos.flujo.cancelado);
+    setEstado(ELIGIENDO);
+  }
+
   function empezarDeNuevo() {
     epoca.current += 1;
     controlador.current?.abort();
@@ -453,15 +462,26 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
         ) : null}
 
         {estado.fase === "procesando" ? (
-          <Progreso
-            detalle={
-              estado.etapa === null
-                ? undefined
-                : textos.flujo.etapas[estado.etapa]
-            }
-            fraccion={estado.progreso}
-            ref={textoProcesando}
-          />
+          <>
+            <Progreso
+              detalle={
+                estado.etapa === null
+                  ? undefined
+                  : textos.flujo.etapas[estado.etapa]
+              }
+              fraccion={estado.progreso}
+              ref={textoProcesando}
+            />
+            <div>
+              <button
+                className="boton boton-secundario w-full sm:w-auto"
+                onClick={cancelar}
+                type="button"
+              >
+                {textos.flujo.cancelar}
+              </button>
+            </div>
+          </>
         ) : null}
 
         {estado.fase === "listo" ? (
