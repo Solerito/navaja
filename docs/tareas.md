@@ -78,9 +78,9 @@ Antes de publicar: informe del guardián sin hallazgos graves; un `.exe` renombr
 ## Abierto
 
 Sin tarea asignada:
-- El 404 de un id desconocido es la página de error vacía de Next (`__next_error__`). Sin JavaScript sale en blanco y sin `<title>`.
+- Hecho: un id desconocido bajo `/herramientas/` da la página 404 de la web, con su título. `src/proxy.ts` reescribe a `/no-encontrada` todo id que no esté en el registro.
 - Cuando exista `/privacidad`, la etiqueta de privacidad debe enlazar a esa página.
-- Una URL con `%` mal formado (`/herramientas/%ZZ`) da 500 en Next en vez de 400 o 404. Detrás de Caddy sale la página de error con el 500.
+- Hecho: una URL con `%` mal formado (`/herramientas/%ZZ`, `/herramientas/%E0%A4`) da 404 en vez de 500: `src/proxy.ts` la trata como un id desconocido. Fuera de `/herramientas/` no se ha visto el fallo.
 - Si algún día hay acciones de servidor, la sustitución de los 5xx de la web en Caddy debe limitarse a respuestas `Content-Type: text/html`.
 - Hecho: la imagen final de la web borra npm, npx, corepack y yarn, que no usa; `infraestructura.test.ts` lo comprueba.
 - Hecho: mientras sale «Procesando…» hay un botón «Cancelar», que vuelve a la elección con los mismos archivos. Unir termina su worker; en el servidor, la web manda `DELETE /api/trabajos/{id}`, que para el trabajo y borra su carpeta.
@@ -171,7 +171,7 @@ Para la tarea 17 (consentimiento del modo Preciso):
 Para la tarea 18 (límites y cabeceras de seguridad):
 - La CSP debe incluir `connect-src 'self'` y `form-action 'self'`.
 - Por la herramienta de unir (tarea 07): `img-src 'self' blob:` para las miniaturas; `worker-src 'self'`, comprobando que basta con los workers de Turbopack (cargan sus trozos con `importScripts` desde `/_next/static`), y `script-src` sin `'unsafe-eval'` (pdf.js 6 ya no usa `eval`).
-- Next guarda en un `Map` sin límite (`SharedCacheControls`) una entrada por cada ruta distinta: unos 0,6 KB con rutas cortas, más con rutas largas (Caddy corta en 512 caracteres). Con muchísimas URL inventadas bajo `/herramientas/*`, la web puede agotar sus 512 MB y reiniciarse. Opciones: rechazar los ids que no están en el registro antes de que Next pinte (un `src/proxy.ts` que reescriba a una ruta fija, que además arregla el 404 en blanco apuntado arriba) y límites por IP también para la web.
+- Next guarda en un `Map` sin límite (`SharedCacheControls`) una entrada por cada ruta distinta: unos 0,6 KB con rutas cortas, más con rutas largas (Caddy corta en 512 caracteres). Con muchísimas URL inventadas bajo `/herramientas/*`, la web puede agotar sus 512 MB y reiniciarse. Hecho en parte: `src/proxy.ts` reescribe a una ruta fija los ids que no están en el registro, así que las URL inventadas bajo `/herramientas/*` ya no suman entradas. Faltan los límites por IP también para la web.
 - En la API, un tope de subidas simultáneas por IP y un presupuesto de bytes por IP: hoy una sola IP puede ocupar toda la cola y todo el presupuesto de la carpeta de trabajos.
 - Una reserva o un trabajo vivo por IP como mucho: con el control de admisión de la tarea 12, tres trabajos de `pdf-a-markdown` (240 s) llenan la espera y la cola rechaza a todos los demás.
 - Caddy pasa `CF-Connecting-IP` y `X-Real-IP` tal como llegan. Hace falta una red propia para el conector del túnel y el proxy, `trusted_proxies` con el conector y `client_ip_headers CF-Connecting-IP`. En uvicorn, nunca `--forwarded-allow-ips '*'`.
