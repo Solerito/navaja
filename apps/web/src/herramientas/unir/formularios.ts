@@ -62,14 +62,26 @@ export class Formularios {
 
     const contexto = this.salida.context;
     const nuevas: string[] = [];
-    for (const raiz of camposRaiz(paginas)) {
+    const raices = camposRaiz(paginas);
+    // Un nombre renombrado tampoco puede chocar con otro campo de este mismo
+    // archivo (`nombre` → `nombre_2` cuando ya trae su propio `nombre_2`).
+    const propios = new Set<string>();
+    for (const raiz of raices) {
+      const campo = contexto.lookup(raiz);
+      const nombre =
+        campo instanceof PDFDict ? textoDe(campo.lookup(T)) : undefined;
+      if (nombre !== undefined) {
+        propios.add(nombre);
+      }
+    }
+    for (const raiz of raices) {
       const campo = contexto.lookup(raiz);
       if (!(campo instanceof PDFDict)) {
         continue;
       }
       const nombre = textoDe(campo.lookup(T));
       if (nombre !== undefined) {
-        const libre = this.nombreLibre(nombre);
+        const libre = this.nombreLibre(nombre, propios, nuevas);
         if (libre !== nombre) {
           campo.set(T, PDFHexString.fromText(libre));
         }
@@ -110,12 +122,20 @@ export class Formularios {
     this.salida.catalog.set(ACROFORM, contexto.register(formulario));
   }
 
-  private nombreLibre(nombre: string): string {
+  private nombreLibre(
+    nombre: string,
+    propios: ReadonlySet<string>,
+    elegidos: readonly string[],
+  ): string {
     if (!this.nombres.has(nombre)) {
       return nombre;
     }
+    const ocupado = (candidato: string) =>
+      this.nombres.has(candidato) ||
+      propios.has(candidato) ||
+      elegidos.includes(candidato);
     let numero = 2;
-    while (this.nombres.has(`${nombre}_${numero}`)) {
+    while (ocupado(`${nombre}_${numero}`)) {
       numero += 1;
     }
     return `${nombre}_${numero}`;

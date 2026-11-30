@@ -619,26 +619,38 @@ describe("unir PDF dañados o protegidos", () => {
     });
   });
 
-  it("un árbol que repite nodos para aparentar billones de páginas se corta por el límite, y rápido", async () => {
-    // 2^40 hojas que en realidad son la misma página. Si se contaran con
-    // `getPageCount()` antes del recorrido con tope, pdf-lib crearía un objeto
-    // por hoja y agotaría la memoria mucho antes de llegar a 40 niveles.
-    const niveles = 40;
-    const objetos: Objeto[] = ["<< /Type /Catalog /Pages 2 0 R >>"];
-    for (let i = 0; i < niveles; i++) {
-      objetos.push(
-        `<< /Type /Pages /Kids [${i + 3} 0 R ${i + 3} 0 R] /Count ${2 ** (niveles - i)} >>`,
-      );
-    }
-    objetos.push(
-      `<< /Type /Page /Parent ${niveles + 1} 0 R /MediaBox [0 0 200 200] >>`,
-    );
-    expect(
-      await codigoDeError(
-        unirBytes(pdfClasico(objetos), await pdfConAnchos([1])),
-      ),
-    ).toBe("demasiadas-paginas");
-  });
+  it.each([
+    [
+      "con una página al final",
+      "<< /Type /Page /Parent {padre} 0 R /MediaBox [0 0 200 200] >>",
+    ],
+    [
+      "sin ninguna hoja",
+      "<< /Type /Pages /Parent {padre} 0 R /Kids [] /Count 0 >>",
+    ],
+  ])(
+    "un árbol que repite cada nivel en sus dos ramas (%s) es pdf-danado, y rápido",
+    async (_caso, ultimo) => {
+      // 2^40 recorridos si se siguieran las ramas repetidas. Con hojas, el tope
+      // de páginas lo cortaría; sin hojas, solo lo corta reconocer el nodo
+      // intermedio repetido (como el servidor).
+      const niveles = 40;
+      const objetos: Objeto[] = ["<< /Type /Catalog /Pages 2 0 R >>"];
+      for (let i = 0; i < niveles; i++) {
+        objetos.push(
+          `<< /Type /Pages /Kids [${i + 3} 0 R ${i + 3} 0 R] /Count ${2 ** (niveles - i)} >>`,
+        );
+      }
+      objetos.push(ultimo.replace("{padre}", String(niveles + 1)));
+      const inicio = performance.now();
+      expect(
+        await codigoDeError(
+          unirBytes(pdfClasico(objetos), await pdfConAnchos([1])),
+        ),
+      ).toBe("pdf-danado");
+      expect(performance.now() - inicio).toBeLessThan(5000);
+    },
+  );
 
   it.each([
     ["solo la cabecera", bytes("%PDF-1.4\n")],
