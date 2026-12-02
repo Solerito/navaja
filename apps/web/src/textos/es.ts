@@ -170,7 +170,7 @@ export const textos = {
     "imagenes-omitidas":
       "Algunas imágenes del PDF no están en el resultado: eran demasiadas o demasiado grandes, o no se han podido extraer.",
     "paginas-escaneadas":
-      "Algunas páginas del PDF parecen escaneadas y su texto no se ha podido leer: el modo Rápido no lee el texto de las imágenes. En el resultado faltan esas páginas.",
+      "Algunas páginas del PDF parecen escaneadas: son imágenes y esta herramienta no lee su texto (no hace OCR). Falta el texto de esas páginas.",
   } satisfies Record<Aviso, string>,
   /** Unidades de tamaño; reciben la cifra ya formateada en español. */
   tamanos: {
@@ -241,7 +241,7 @@ export const textos = {
        * se descarga lo dice cada opción de «Imágenes».
        */
       antesDeSubir: (paginas: number) =>
-        `No admite PDF protegidos con contraseña o con restricciones (de impresión, copia o edición) ni de más de ${paginas} páginas.`,
+        `No admite PDF protegidos con contraseña o con restricciones (de impresión, copia o edición) ni de más de ${paginas} páginas. Tampoco lee el texto de las imágenes (no hace OCR): un PDF escaneado, con páginas que son imágenes, no se convierte.`,
       imagenes: {
         titulo: "Imágenes",
         valores: {
@@ -311,7 +311,7 @@ export const textos = {
       "Uno de los archivos está dañado o no es un PDF válido. Prueba a abrirlo y guardarlo de nuevo como PDF.",
     "sin-paginas": "Los archivos elegidos no tienen ninguna página.",
     "pdf-escaneado":
-      "Este PDF parece un escaneado: sus páginas son imágenes y el modo Rápido no lee el texto de las imágenes, así que no hay nada que convertir. No se ha descargado nada.",
+      "Este PDF parece escaneado: sus páginas son imágenes y esta herramienta no lee el texto de las imágenes (no hace OCR). No hay nada que descargar.",
     "sin-memoria": `Este dispositivo se ha quedado sin memoria al procesar los archivos. Prueba ${consejos.memoria}`,
     "opciones-no-validas":
       "Las opciones elegidas no son válidas para esta herramienta.",

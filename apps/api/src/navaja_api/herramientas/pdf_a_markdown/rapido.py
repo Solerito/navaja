@@ -78,13 +78,32 @@ es siempre `documento.md`, sin líneas de imagen y sin aviso.
 
 Páginas escaneadas: sin OCR, una página que es una imagen no da texto. Antes del modelo de
 maquetación (que no gasta tiempo en un PDF que no puede leer) se clasifica cada página con lo que
-MuPDF dice de ella (`_clasificar_paginas`):
+MuPDF dice de ella (`_clasificar_paginas`), en una sola pasada por página: de un mismo análisis
+del contenido (`get_textpage` con las imágenes) salen el texto y las cajas de las imágenes (sin
+decodificar ninguna; un análisis de la página entera, con el mismo coste que ya tiene en el
+motor, no uno barato):
 
 - con texto: más de `MAXIMO_CARACTERES_ESCANEADA` caracteres que no sean espacio. También si el
   texto es una capa de OCR invisible (modo de dibujo 3): se lee y se convierte como cualquier otra;
 - escaneada: con ese texto o menos y con imágenes que cubren al menos `FRACCION_ESCANEADA` de la
-  página (cada caja recortada a la página y sin contar dos veces lo que se solapa);
-- otra (en blanco, o con poco texto y sin imágenes grandes): no cuenta para nada.
+  página (cada caja recortada a la página, sin contar dos veces lo que se solapa y sin las
+  imágenes dibujadas con una matriz degenerada, que se ven como una línea). Si cubren menos de
+  `FRACCION_ESCANEADA_CON_SELLO`, además no pueden ser más de `MAXIMO_IMAGENES_A_MEDIAS`: un
+  escaneado es una imagen, o unas pocas tiras, y una galería de fotos que llena la mitad de la
+  página no es un escaneado aunque tenga poco texto;
+- otra (en blanco, con poco texto y sin imágenes grandes, o que no se ha podido mirar): no cuenta
+  para nada.
+
+Sellos: los escaneados suelen llevar en cada página una línea de texto que repite el programa o
+el archivo («Expediente 2023/4411 - página 3 de 40», «Escaneado con CamScanner»). La regla exacta:
+las páginas cuyas imágenes cubren al menos `FRACCION_ESCANEADA_CON_SELLO` (casi toda la página,
+como un escaneado de verdad) son «casi enteras»; si hay dos o más, una línea de texto que se
+repite en todas ellas, sin contar mayúsculas, espacios ni cifras, no cuenta para el umbral de
+caracteres de esas páginas. Las páginas que solo llegan a `FRACCION_ESCANEADA` no descuentan nada:
+con más de `MAXIMO_CARACTERES_ESCANEADA` caracteres son páginas con texto, también con un pie
+repetido (un álbum de fotos o unas diapositivas con «Álbum familiar 2024 - página 3» siguen dando
+su Markdown). Con una sola página casi entera no hay con qué comparar el sello, y un sello largo
+hace que cuente como página con texto.
 
 Si ninguna página tiene texto y alguna es escaneada, el PDF es un escaneado: error
 `pdf-escaneado` y no se escribe nada. Si hay páginas con texto y alguna escaneada, sale el
@@ -176,15 +195,33 @@ MAXIMO_CARACTERES_ESCANEADA = 20
 """Una página con este texto o menos (sin contar espacios) puede ser un escaneado: un número de
 página o un sello suelto no le dan texto, pero un título o un pie de figura (más de una línea
 corta) sí."""
+MAXIMO_CARACTERES_CON_SELLOS = 200
+"""Solo las páginas con este texto o menos (sin contar espacios) se miran por si su texto son
+sellos repetidos: con más es texto de verdad y no hace falta ni mirar las imágenes."""
 FRACCION_ESCANEADA = 0.5
 """Fracción mínima de la página que tapan las imágenes para que sea un escaneado: un escaneado
 llena la página con márgenes, no siempre hasta el borde, y una figura con su pie no llega a la
 mitad."""
-_MAXIMO_CAJAS_DE_IMAGEN = 16
-"""Cajas de imagen que cuentan al unirlas (las de más área): con miles de imágenes en una página
-la unión exacta sería cuadrática. Al contar solo las mayores, la fracción que sale nunca es mayor
-que la real: no se marca como escaneada por error una página por tener muchas imágenes
-solapadas."""
+FRACCION_ESCANEADA_CON_SELLO = 0.75
+"""Fracción de la página que tapan las imágenes para descontar los sellos repetidos (ver el
+principio del módulo). Un escaneado A4 con márgenes de hasta 1,5 cm cubre el 77 % (con 1 cm,
+el 84 %, y sin margen, todo): sigue pasando. Una rejilla de fotos o una diapositiva con una
+imagen grande y un pie, que quedan por debajo, no."""
+MAXIMO_IMAGENES_A_MEDIAS = 16
+"""Imágenes distintas (cajas recortadas a la página) que puede tener una página que cubren menos
+de `FRACCION_ESCANEADA_CON_SELLO` y aun así ser un escaneado. Un escáner entrega una imagen por
+página, o unas pocas tiras; con más, es una galería o un collage. Por encima de esa fracción no
+hay tope: unas tiras que llenan la página son un escaneado, sean las que sean."""
+FRACCION_MINIMA_DE_LA_CAJA = 0.1
+"""Una imagen cuyo paralelogramo (el área que dice su matriz) llena menos de esta fracción de su
+caja envolvente se ve como una línea (matriz degenerada), aunque su caja sea la página entera:
+no cuenta. Una imagen girada 45 grados llena el 50 % de su caja, y una muy sesgada, bastante
+más que esto."""
+MAXIMO_CAJAS_DE_IMAGEN = 10_000
+"""Cajas de imagen distintas que se unen por página (la unión cuesta unos 0,15 s con esta
+cantidad). Con más (ningún PDF real las tiene, ni un mosaico de escáner), solo cuentan las de
+más área: la fracción que sale nunca es mayor que la real, así que una página con miles de
+imágenes solapadas no se marca como escaneada por error."""
 
 # Clases del modelo que se guardan como imagen (como hace PyMuPDF4LLM).
 _CLASES_DE_IMAGEN = frozenset({"picture", "formula"})
@@ -218,6 +255,7 @@ _PROPIEDADES = re.compile(r"-{3,}[ \t]*(?:\n|$)")
 _CLASES_DE_CABECERA = frozenset({"page-header", "page-footer"})
 _CIFRAS = re.compile(r"\d+")
 _ESPACIOS = re.compile(r"\s+")
+_PALABRAS = re.compile(r"\S+")
 
 # Marcas de lo que genera la herramienta, que la limpieza deja activo. Son no-caracteres de
 # Unicode (U+FDD0 a U+FDD3 y U+FFFF): no son letras, pero un PDF los puede producir (su tabla
@@ -530,62 +568,169 @@ def _comprobar_documento(documento: Any, paginas_maximas: int) -> None:
         raise ErrorHerramienta(codigo)
 
 
-def _area_unida(cajas: list[tuple[float, float, float, float]]) -> float:
+def _clave_de_texto(texto: str) -> str:
+    """El texto sin mayúsculas, espacios repetidos ni cifras (todas valen «0»): así «Página 3 de
+    10» y «Página 4 de 10» son la misma línea."""
+    return _ESPACIOS.sub(" ", _CIFRAS.sub("0", texto)).strip().lower()
+
+
+def _area_unida(cajas: list[tuple[float, float, float, float]], parar_en: float) -> float:
     """Área de la unión de las cajas (`x0, y0, x1, y1`, con área positiva), sin contar dos veces
-    lo que se solapa: una cuadrícula con las coordenadas de las cajas. Cuadrática, pero solo se
-    llama con `_MAXIMO_CAJAS_DE_IMAGEN` cajas como mucho."""
-    xs = sorted({x for caja in cajas for x in (caja[0], caja[2])})
+    lo que se solapa, o lo que lleve de ella al llegar a `parar_en` (basta para saber que se
+    llega).
+
+    Barrido en x con un árbol de segmentos sobre las coordenadas y comprimidas: `n log n`, sin
+    cuadrícula. Las cajas muy pequeñas o muy repetidas no encarecen nada."""
     ys = sorted({y for caja in cajas for y in (caja[1], caja[3])})
+    posicion = {y: indice for indice, y in enumerate(ys)}
+    huecos = len(ys) - 1
+    cuenta = [0] * (4 * huecos)
+    cubierto = [0.0] * (4 * huecos)
+    eventos = []
+    for x0, y0, x1, y1 in cajas:
+        eventos.append((x0, 1, posicion[y0], posicion[y1]))
+        eventos.append((x1, -1, posicion[y0], posicion[y1]))
+    eventos.sort()
+
+    def actualizar(
+        nodo: int, izquierda: int, derecha: int, desde: int, hasta: int, delta: int
+    ) -> None:
+        if hasta <= izquierda or derecha <= desde:
+            return
+        if desde <= izquierda and derecha <= hasta:
+            cuenta[nodo] += delta
+        else:
+            medio = (izquierda + derecha) // 2
+            actualizar(2 * nodo, izquierda, medio, desde, hasta, delta)
+            actualizar(2 * nodo + 1, medio, derecha, desde, hasta, delta)
+        if cuenta[nodo] > 0:
+            cubierto[nodo] = ys[derecha] - ys[izquierda]
+        elif derecha - izquierda == 1:
+            cubierto[nodo] = 0.0
+        else:
+            cubierto[nodo] = cubierto[2 * nodo] + cubierto[2 * nodo + 1]
+
     area = 0.0
-    for x0, x1 in zip(xs, xs[1:], strict=False):
-        for y0, y1 in zip(ys, ys[1:], strict=False):
-            if any(c[0] <= x0 and x1 <= c[2] and c[1] <= y0 and y1 <= c[3] for c in cajas):
-                area += (x1 - x0) * (y1 - y0)
+    x_anterior = eventos[0][0]
+    for x, delta, desde, hasta in eventos:
+        area += cubierto[1] * (x - x_anterior)
+        if area >= parar_en:
+            break
+        x_anterior = x
+        actualizar(1, 0, huecos, desde, hasta, delta)
     return area
 
 
-def _imagenes_tapan_la_pagina(pagina: Any) -> bool:
-    """Si las imágenes de la página cubren al menos `FRACCION_ESCANEADA` de ella.
+def _imagenes_tapan_la_pagina(
+    pagina: Any,
+    imagenes: list[dict[str, Any]],
+    fraccion: float = FRACCION_ESCANEADA,
+    maximo_cajas: int | None = None,
+) -> bool:
+    """Si las imágenes (`extractIMGINFO` de la página) cubren al menos `fraccion` de ella y, si
+    se da `maximo_cajas`, no son más (cajas distintas) que ese número.
 
-    `get_image_info` (sin argumentos: solo lee las cabeceras, no descomprime nada) da las cajas
-    en el espacio de la página sin girar, por eso se recorta contra ese (`derotation_matrix`).
-    Las cajas fuera de la página, vacías o con números imposibles (negativos, infinitos, NaN) no
-    cuentan. No se pinta nada."""
+    Las cajas (y el texto) van en el espacio de la página sin girar, por eso se recorta contra ese
+    (`derotation_matrix`). No cuentan las cajas fuera de la página, vacías o con números
+    imposibles (negativos, infinitos, NaN) ni las de una imagen dibujada con una matriz
+    degenerada. Si la suma de las áreas no llega, no hace falta más; si llega, la unión exacta
+    (`_area_unida`). No se pinta ni se decodifica nada."""
     izquierda, arriba, derecha, abajo = pagina.rect * pagina.derotation_matrix
-    total = (derecha - izquierda) * (abajo - arriba)
-    if not math.isfinite(total) or total <= 0:
+    minimo = fraccion * (derecha - izquierda) * (abajo - arriba)
+    if not math.isfinite(minimo) or minimo <= 0:
         return False
-    cajas = []
-    for imagen in pagina.get_image_info():
+    cajas: set[tuple[float, float, float, float]] = set()
+    for imagen in imagenes:
         x0, y0, x1, y1 = (float(valor) for valor in imagen["bbox"])
         if not all(math.isfinite(valor) for valor in (x0, y0, x1, y1)):
             continue
+        matriz = imagen.get("transform")
+        if matriz:
+            determinante = abs(matriz[0] * matriz[3] - matriz[1] * matriz[2])
+            if not determinante >= FRACCION_MINIMA_DE_LA_CAJA * (x1 - x0) * (y1 - y0):
+                continue
         x0, y0, x1, y1 = max(x0, izquierda), max(y0, arriba), min(x1, derecha), min(y1, abajo)
         if x1 > x0 and y1 > y0:
-            cajas.append((x0, y0, x1, y1))
-    cajas = heapq.nlargest(
-        _MAXIMO_CAJAS_DE_IMAGEN, cajas, key=lambda c: (c[2] - c[0]) * (c[3] - c[1])
-    )
-    return bool(cajas) and _area_unida(cajas) >= FRACCION_ESCANEADA * total
+            cajas.add((x0, y0, x1, y1))
+    if maximo_cajas is not None and len(cajas) > maximo_cajas:
+        return False
+    if len(cajas) > MAXIMO_CAJAS_DE_IMAGEN:
+        cajas = set(heapq.nlargest(MAXIMO_CAJAS_DE_IMAGEN, cajas, key=_area_de_caja))
+    suma = sum(_area_de_caja(caja) for caja in cajas)
+    return suma >= minimo and _area_unida(list(cajas), minimo) >= minimo
+
+
+def _area_de_caja(caja: tuple[float, float, float, float]) -> float:
+    return (caja[2] - caja[0]) * (caja[3] - caja[1])
+
+
+def _caracteres(texto: str, tope: int) -> int:
+    """Caracteres que no son espacio del texto, parando en cuanto pasan de `tope` (devuelve
+    algo mayor que `tope`, no la cuenta exacta)."""
+    cuenta = 0
+    for palabra in _PALABRAS.finditer(texto):
+        cuenta += len(palabra.group())
+        if cuenta > tope:
+            break
+    return cuenta
+
+
+def _lineas_con_caracteres(texto: str) -> list[tuple[str, int]]:
+    """Cada línea con texto como `(clave de `_clave_de_texto`, caracteres sin espacios)`."""
+    lineas = []
+    for linea in texto.splitlines():
+        caracteres = sum(len(palabra) for palabra in linea.split())
+        if caracteres:
+            lineas.append((_clave_de_texto(linea), caracteres))
+    return lineas
 
 
 def _clasificar_paginas(documento: Any, fin: float) -> tuple[int, int]:
     """Cuántas páginas tienen texto y cuántas son escaneadas (ver el principio del módulo).
 
-    Si algo falla al mirar una página (el mensaje podría llevar trozos del PDF, no se usa), se
-    cuenta como página con texto: no se rechaza un PDF por no haberlo podido mirar."""
-    con_texto = escaneadas = 0
+    Una sola pasada por página. Las páginas cubiertas por imágenes y con poco texto se dejan
+    para el final: en las casi enteras (`FRACCION_ESCANEADA_CON_SELLO`), si son dos o más, las
+    líneas que se repiten en todas son sellos y no cuentan; en las demás cuenta todo el texto.
+    Si algo falla al mirar una página (el mensaje podría llevar trozos del PDF, no se usa), no
+    cuenta como nada: ni tapa el aviso o el error de las demás ni se rechaza el PDF por ella."""
+    import pymupdf
+
+    opciones = pymupdf.TEXTFLAGS_TEXT | pymupdf.TEXT_PRESERVE_IMAGES
+    con_texto = 0
+    cubiertas: list[tuple[list[tuple[str, int]], bool]] = []
     for numero in range(documento.page_count):
         _comprobar_reloj(fin)
         try:
             pagina = documento.load_page(numero)
-            caracteres = len("".join(pagina.get_text("text").split()))
-            if caracteres > MAXIMO_CARACTERES_ESCANEADA:
+            analisis = pagina.get_textpage(flags=opciones)
+            texto = analisis.extractTEXT()
+            caracteres = _caracteres(texto, MAXIMO_CARACTERES_CON_SELLOS)
+            if caracteres > MAXIMO_CARACTERES_CON_SELLOS:
                 con_texto += 1
-            elif _imagenes_tapan_la_pagina(pagina):
-                escaneadas += 1
+            else:
+                imagenes = analisis.extractIMGINFO()
+                casi_entera = _imagenes_tapan_la_pagina(
+                    pagina, imagenes, FRACCION_ESCANEADA_CON_SELLO
+                )
+                if casi_entera or _imagenes_tapan_la_pagina(
+                    pagina, imagenes, maximo_cajas=MAXIMO_IMAGENES_A_MEDIAS
+                ):
+                    cubiertas.append((_lineas_con_caracteres(texto), casi_entera))
+                elif caracteres > MAXIMO_CARACTERES_ESCANEADA:
+                    con_texto += 1
         except Exception:
+            continue
+    casi_enteras = [{clave for clave, _ in lineas} for lineas, casi in cubiertas if casi]
+    comunes: set[str] = set.intersection(*casi_enteras) if len(casi_enteras) > 1 else set()
+    escaneadas = 0
+    for lineas, casi_entera in cubiertas:
+        propios = sum(
+            caracteres for clave, caracteres in lineas if not (casi_entera and clave in comunes)
+        )
+        if propios > MAXIMO_CARACTERES_ESCANEADA:
             con_texto += 1
+        else:
+            escaneadas += 1
     return con_texto, escaneadas
 
 
@@ -656,14 +801,17 @@ def _quitar_cabeceras_repetidas(analizado: Any) -> None:
     Al no contar las cifras, también iguala textos que solo cambian en ellas: «Capítulo 1» y
     «Capítulo 2» como cabecera son la misma, y la segunda no sale. Es el precio de quitar los
     números de página («Página 3 de 10»); el título del capítulo suele estar además en el
-    cuerpo."""
+    cuerpo.
+
+    Es una decisión, no un descuido: la cabecera y el pie salen una vez, y «Página 1 de 3» queda
+    en mitad del texto (al final de la primera página) porque así se pierde menos contenido que
+    si se quitaran todos, con un modelo que a veces llama cabecera a lo que no lo es."""
     vistas: set[str] = set()
     for pagina in analizado.pages:
         quedan = []
         for caja in pagina.boxes:
             if caja.boxclass in _CLASES_DE_CABECERA:
-                texto = _CIFRAS.sub("0", _texto_de_caja(caja))
-                clave = _ESPACIOS.sub(" ", texto).strip().lower()
+                clave = _clave_de_texto(_texto_de_caja(caja))
                 if clave in vistas:
                     continue
                 if clave:

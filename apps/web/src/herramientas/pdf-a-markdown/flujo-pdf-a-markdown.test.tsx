@@ -144,7 +144,7 @@ describe("página de pdf-a-markdown: opciones", () => {
 });
 
 describe("página de pdf-a-markdown: PDF escaneados", () => {
-  it("si el PDF es un escaneado, dice que el modo Rápido no lee el texto de las imágenes y no ofrece descarga", async () => {
+  it("si el PDF es un escaneado, dice que no se lee el texto de las imágenes y no ofrece descarga", async () => {
     const usuario = userEvent.setup();
     servidorQueFalla("pdf-escaneado");
     render(<FlujoHerramienta id="pdf-a-markdown" />);

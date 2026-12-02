@@ -16,6 +16,10 @@ Reescribe los `.md` y salta esas pruebas, para que no pasen en verde sin querer.
 leer el diff de `tests/referencia/` a mano, línea a línea, antes de aceptarlo: el diff es la
 revisión. Con la variable `CI` definida no reescribe nada y las pruebas fallan. El motor tarda
 algo más de un segundo por página, así que el corpus combina varios casos en pocos documentos.
+
+Los `.md` esperados llevan espacios al final de algunas líneas (así escribe PyMuPDF4LLM los
+párrafos y los títulos): no se deben recortar, ni a mano ni con el editor, o la comparación
+exacta fallará.
 """
 
 import os
@@ -23,13 +27,15 @@ import sys
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import pymupdf
 import pytest
 
-from navaja_api.herramientas.contrato import ErrorHerramienta, Resultado, ejecutar_herramienta
+from navaja_api.herramientas.contrato import ErrorHerramienta, ejecutar_herramienta
 from navaja_api.herramientas.pdf_a_markdown import Opciones, pdf_a_markdown, rapido
+
+pytestmark = pytest.mark.usefixtures("motor_cargado")
 
 CARPETA_REFERENCIA = Path(__file__).parent / "referencia" / "pdf_a_markdown"
 VARIABLE = "NAVAJA_ACTUALIZAR_REFERENCIA"
@@ -37,12 +43,6 @@ VARIABLE = "NAVAJA_ACTUALIZAR_REFERENCIA"
 ID_FIJO = "ref123"
 CARPETA_IMAGENES = f"imagenes-{ID_FIJO}"
 ANCHO, ALTO = 595, 842
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _motor_cargado() -> None:
-    """Carga el motor una vez: la primera carga del modelo tarda."""
-    rapido._cargar_motor()
 
 
 @pytest.fixture(autouse=True)
@@ -90,23 +90,20 @@ def _imagen_de_barras(ancho: int = 300, alto: int = 200) -> pymupdf.Pixmap:
     return pix
 
 
-def _imagen_escaneada(semilla: int) -> pymupdf.Pixmap:
-    """Una «hoja escaneada»: fondo claro y líneas oscuras de largo distinto."""
-    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 300, 420), False)
-    pix.set_rect(pix.irect, (235, 235, 230))
-    for linea in range(12):
-        largo = 120 + ((linea * 37 + semilla * 53) % 140)
-        pix.set_rect(pymupdf.IRect(20, 30 + linea * 28, 20 + largo, 40 + linea * 28), (20, 20, 20))
-    return pix
-
-
 # --- Los documentos del corpus -------------------------------------------------------------------
 
 
 def pdf_informe() -> bytes:
     """Informe de tres páginas con cabecera y pie repetidos («Página N de 3»): títulos de tres
     niveles, párrafos con tildes, ñ y signos de apertura, listas con viñetas, numeradas y
-    anidadas, una tabla con bordes, una imagen con su pie y una nota al pie."""
+    anidadas, una tabla con bordes, una imagen con su pie y una nota al pie.
+
+    En el esperado (`informe.md`) la cabecera y el pie salen solo la primera vez, así que «Página
+    1 de 3» queda en mitad del texto, al final de la primera página. No es un defecto consagrado
+    en el esperado sino la decisión documentada de `_quitar_cabeceras_repetidas`: se quita lo que
+    repite el texto de una cabecera anterior (sin contar las cifras) y se conserva la primera,
+    porque el modelo marca a veces como cabecera texto que no lo es y perder contenido es peor
+    que repetir una cabecera."""
     documento = pymupdf.open()
 
     pagina = documento.new_page(width=ANCHO, height=ALTO)
@@ -327,7 +324,7 @@ def pdf_codigo_y_caracteres_especiales() -> bytes:
     return documento.tobytes()
 
 
-def pdf_escaneado_parcial() -> bytes:
+def pdf_escaneado_parcial(escaneados: Any) -> bytes:
     """Dos páginas de texto con una escaneada en medio."""
     documento = pymupdf.open()
     pagina = documento.new_page(width=ANCHO, height=ALTO)
@@ -340,7 +337,7 @@ def pdf_escaneado_parcial() -> bytes:
         "<h1>Acta de la reunión</h1><p>Se abre la sesión con todos los socios presentes.</p>",
     )
     pagina = documento.new_page(width=ANCHO, height=ALTO)
-    pagina.insert_image(pagina.rect, pixmap=_imagen_escaneada(1), keep_proportion=False)
+    pagina.insert_image(pagina.rect, pixmap=escaneados.imagen(1), keep_proportion=False)
     pagina = documento.new_page(width=ANCHO, height=ALTO)
     _texto_html(
         pagina,
@@ -353,20 +350,20 @@ def pdf_escaneado_parcial() -> bytes:
     return documento.tobytes()
 
 
-def pdf_escaneado_entero() -> bytes:
+def pdf_escaneado_entero(escaneados: Any) -> bytes:
     documento = pymupdf.open()
     for semilla in range(3):
         pagina = documento.new_page(width=ANCHO, height=ALTO)
-        pagina.insert_image(pagina.rect, pixmap=_imagen_escaneada(semilla), keep_proportion=False)
+        pagina.insert_image(pagina.rect, pixmap=escaneados.imagen(semilla), keep_proportion=False)
     return documento.tobytes()
 
 
-def pdf_escaneado_con_ocr_invisible() -> bytes:
+def pdf_escaneado_con_ocr_invisible(escaneados: Any) -> bytes:
     """Una hoja escaneada con el texto reconocido encima, invisible (modo de dibujo 3): tiene
     texto, así que se convierte."""
     documento = pymupdf.open()
     pagina = documento.new_page(width=ANCHO, height=ALTO)
-    pagina.insert_image(pagina.rect, pixmap=_imagen_escaneada(2), keep_proportion=False)
+    pagina.insert_image(pagina.rect, pixmap=escaneados.imagen(2), keep_proportion=False)
     texto = (
         "Contrato de arrendamiento. En el pueblo, a quince de marzo, se reúnen las partes "
         "para firmar el contrato."
@@ -379,7 +376,8 @@ def pdf_escaneado_con_ocr_invisible() -> bytes:
 
 
 class Caso(NamedTuple):
-    pdf: Callable[[], bytes]
+    pdf: Callable[[Any], bytes]
+    """Genera el PDF; recibe el fixture `escaneados`."""
     zip: bool = False
     """Si el resultado es un `.zip` (lleva imágenes) en vez de un `.md`."""
     entradas_del_zip: frozenset[str] = frozenset()
@@ -388,23 +386,16 @@ class Caso(NamedTuple):
 
 CASOS: dict[str, Caso] = {
     "informe": Caso(
-        pdf_informe,
+        lambda _: pdf_informe(),
         zip=True,
         entradas_del_zip=frozenset({"documento.md", f"{CARPETA_IMAGENES}/imagen-001.png"}),
     ),
-    "dos-columnas": Caso(pdf_dos_columnas),
-    "paginas-giradas": Caso(pdf_paginas_giradas),
-    "codigo-y-caracteres-especiales": Caso(pdf_codigo_y_caracteres_especiales),
+    "dos-columnas": Caso(lambda _: pdf_dos_columnas()),
+    "paginas-giradas": Caso(lambda _: pdf_paginas_giradas()),
+    "codigo-y-caracteres-especiales": Caso(lambda _: pdf_codigo_y_caracteres_especiales()),
     "escaneado-parcial": Caso(pdf_escaneado_parcial, aviso="paginas-escaneadas"),
     "escaneado-con-ocr-invisible": Caso(pdf_escaneado_con_ocr_invisible),
 }
-
-
-def _markdown(resultado: Resultado) -> str:
-    if resultado.nombre_sugerido == "documento.md":
-        return resultado.ruta.read_text(encoding="utf-8")
-    with zipfile.ZipFile(resultado.ruta) as archivo:
-        return archivo.read("documento.md").decode("utf-8")
 
 
 def _comparar(nombre: str, obtenido: str, *, regenerable: bool = True) -> None:
@@ -423,16 +414,12 @@ def _comparar(nombre: str, obtenido: str, *, regenerable: bool = True) -> None:
     assert obtenido == esperado
 
 
-def _convertir(carpeta: Path, datos: bytes) -> Resultado:
-    entrada = carpeta / "entrada.pdf"
-    entrada.write_bytes(datos)
-    return ejecutar_herramienta(pdf_a_markdown, [entrada], carpeta, Opciones())
-
-
 @pytest.mark.parametrize("nombre", list(CASOS))
-def test_la_conversion_da_el_markdown_de_referencia(nombre: str, tmp_path: Path) -> None:
+def test_la_conversion_da_el_markdown_de_referencia(
+    nombre: str, tmp_path: Path, escaneados: Any
+) -> None:
     caso = CASOS[nombre]
-    resultado = _convertir(tmp_path, caso.pdf())
+    resultado = escaneados.convertir(tmp_path, caso.pdf(escaneados))
     assert resultado.aviso == caso.aviso
     if caso.zip:
         assert resultado.nombre_sugerido == "documento.zip"
@@ -440,7 +427,7 @@ def test_la_conversion_da_el_markdown_de_referencia(nombre: str, tmp_path: Path)
             assert frozenset(archivo.namelist()) == caso.entradas_del_zip
     else:
         assert resultado.nombre_sugerido == "documento.md"
-    _comparar(nombre, _markdown(resultado))
+    _comparar(nombre, escaneados.markdown(resultado))
 
 
 def pdf_con_enfasis_escrito_en_el_texto() -> bytes:
@@ -460,21 +447,24 @@ def pdf_con_enfasis_escrito_en_el_texto() -> bytes:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason=(
         "Defecto conocido: el texto del PDF con `_palabra_` o `*palabra*` sale sin escapar y "
         "se ve en cursiva (los signos desaparecen). Apuntado en docs/tareas.md."
     ),
 )
-def test_el_enfasis_escrito_en_el_pdf_sale_escapado(tmp_path: Path) -> None:
+def test_el_enfasis_escrito_en_el_pdf_sale_escapado(tmp_path: Path, escaneados: Any) -> None:
     """El esperado (`texto-con-enfasis-literal.md`) está escrito a mano: es lo que debe salir."""
-    resultado = _convertir(tmp_path, pdf_con_enfasis_escrito_en_el_texto())
-    _comparar("texto-con-enfasis-literal", _markdown(resultado), regenerable=False)
+    resultado = escaneados.convertir(tmp_path, pdf_con_enfasis_escrito_en_el_texto())
+    _comparar("texto-con-enfasis-literal", escaneados.markdown(resultado), regenerable=False)
 
 
-def test_un_pdf_escaneado_entero_no_tiene_markdown_de_referencia(tmp_path: Path) -> None:
+def test_un_pdf_escaneado_entero_no_tiene_markdown_de_referencia(
+    tmp_path: Path, escaneados: Any
+) -> None:
     """El único resultado es el error: no hay `.md` esperado ni nada que descargar."""
     entrada = tmp_path / "entrada.pdf"
-    entrada.write_bytes(pdf_escaneado_entero())
+    entrada.write_bytes(pdf_escaneado_entero(escaneados))
     with pytest.raises(ErrorHerramienta) as error:
         ejecutar_herramienta(pdf_a_markdown, [entrada], tmp_path, Opciones())
     assert error.value.codigo == "pdf-escaneado"

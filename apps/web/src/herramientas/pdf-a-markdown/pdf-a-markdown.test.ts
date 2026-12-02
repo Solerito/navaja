@@ -64,6 +64,9 @@ describe("pdf-a-markdown en la web", () => {
     const antes = textos.opciones["pdf-a-markdown"].antesDeSubir(150);
     expect(antes).toContain("150 páginas");
     expect(antes).toContain("protegidos");
+    // Lo que hace el código: no lee el texto de las imágenes.
+    expect(antes).toContain("escaneado");
+    expect(antes).toContain("no hace OCR");
     // Qué se descarga depende de la opción «Imágenes»: lo dice cada opción.
     expect(antes).not.toContain(".zip");
     const { incluir, omitir } =
@@ -78,14 +81,18 @@ describe("pdf-a-markdown en la web", () => {
   });
 
   it("los textos de las páginas escaneadas dicen lo que hace el servidor", () => {
-    // Sin OCR: no se lee el texto de las imágenes, y no se promete otro modo.
+    // Sin OCR: no se lee el texto de las imágenes; ni modos ni promesas de otro.
     const aviso = textos.avisos["paginas-escaneadas"];
     expect(aviso).toContain("escaneadas");
-    expect(aviso).toContain("no lee el texto de las imágenes");
+    expect(aviso).toContain("no lee su texto");
+    expect(aviso).toContain("no hace OCR");
+    expect(aviso).toContain("Falta el texto");
     const error = textos.errores["pdf-escaneado"];
     expect(error).toContain("escaneado");
     expect(error).toContain("no lee el texto de las imágenes");
-    expect(error).not.toContain("Preciso");
-    expect(aviso).not.toContain("Preciso");
+    expect(error).toContain("No hay nada que descargar");
+    for (const texto of [aviso, error]) {
+      expect(texto).not.toMatch(/Preciso|Rápido|modo/);
+    }
   });
 });

@@ -8,6 +8,7 @@ import shutil
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pikepdf
 import pytest
@@ -189,3 +190,108 @@ def requerir_programas() -> Callable[[object], None]:
 def ghostscript() -> None:
     """Para las pruebas que lanzan Ghostscript de verdad."""
     _exigir_programas(["gs"])
+
+
+# --- PDF escaneados y de referencia de `pdf-a-markdown` -------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def motor_cargado() -> None:
+    """Carga una vez el motor de `pdf-a-markdown` (PyMuPDF, PyMuPDF4LLM y el modelo de
+    maquetación): la primera carga tarda, y así una alarma corta nunca corta una importación a
+    medias. Los módulos que convierten de verdad lo piden con
+    `pytestmark = pytest.mark.usefixtures("motor_cargado")`."""
+    from navaja_api.herramientas.pdf_a_markdown import rapido
+
+    rapido._cargar_motor()
+
+
+class Escaneados:
+    """Lo que comparten las pruebas de PDF escaneados y de referencia de `pdf-a-markdown`: hojas
+    escaneadas y de texto con PyMuPDF, convertir, clasificar y leer el Markdown de un resultado.
+    PyMuPDF y la herramienta se importan al usarlos, no al cargar este archivo."""
+
+    @staticmethod
+    def imagen(semilla: int = 0) -> Any:
+        """Una «hoja escaneada» (`Pixmap`): fondo claro y líneas oscuras de largo distinto con
+        cada semilla."""
+        import pymupdf
+
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 300, 420), False)
+        pix.set_rect(pix.irect, (235, 235, 230))
+        for linea in range(12):
+            largo = 120 + ((linea * 37 + semilla * 53) % 140)
+            pix.set_rect(
+                pymupdf.IRect(20, 30 + linea * 28, 20 + largo, 40 + linea * 28), (20, 20, 20)
+            )
+        return pix
+
+    def hoja(self, documento: Any, semilla: int = 0) -> Any:
+        """Añade a `documento` una página A4 que es esa imagen entera, sin texto."""
+        pagina = documento.new_page(width=595, height=842)
+        pagina.insert_image(pagina.rect, pixmap=self.imagen(semilla), keep_proportion=False)
+        return pagina
+
+    @staticmethod
+    def hoja_de_texto(
+        documento: Any, titulo: str = "Informe", palabra: str = "Zarzaparrilla"
+    ) -> Any:
+        """Añade a `documento` una página A4 con un título y un párrafo con `palabra`."""
+        import pymupdf
+
+        pagina = documento.new_page(width=595, height=842)
+        pagina.insert_htmlbox(
+            pymupdf.Rect(50, 50, 545, 480),
+            f"<h1>{titulo}</h1><p>Un párrafo largo con la palabra {palabra} y varias más.</p>",
+        )
+        return pagina
+
+    @staticmethod
+    def clasificar(datos: bytes) -> tuple[int, int]:
+        """`(con texto, escaneadas)` de un PDF, como las cuenta la herramienta."""
+        import time
+
+        import pymupdf
+
+        from navaja_api.herramientas.pdf_a_markdown import rapido
+
+        documento = pymupdf.open(stream=datos, filetype="pdf")
+        try:
+            return rapido._clasificar_paginas(documento, time.monotonic() + 60)
+        finally:
+            documento.close()
+
+    @staticmethod
+    def convertir(
+        carpeta: Path, datos: bytes, opciones: Any = None, nombre: str = "entrada.pdf"
+    ) -> Any:
+        """Convierte el PDF con la herramienta, en `carpeta`: da el `Resultado` o lanza el error."""
+        from navaja_api.herramientas.contrato import ejecutar_herramienta
+        from navaja_api.herramientas.pdf_a_markdown import Opciones, pdf_a_markdown
+
+        entrada = carpeta / nombre
+        entrada.write_bytes(datos)
+        return ejecutar_herramienta(pdf_a_markdown, [entrada], carpeta, opciones or Opciones())
+
+    @staticmethod
+    def archivos(carpeta: Path) -> set[str]:
+        """Los archivos de la carpeta, con rutas relativas y con `/`."""
+        return {
+            ruta.relative_to(carpeta).as_posix() for ruta in carpeta.rglob("*") if ruta.is_file()
+        }
+
+    @staticmethod
+    def markdown(resultado: Any) -> str:
+        """El Markdown de un resultado, sea el `.md` o el `documento.md` del `.zip`."""
+        import zipfile
+
+        if resultado.nombre_sugerido == "documento.md":
+            return resultado.ruta.read_text(encoding="utf-8")
+        with zipfile.ZipFile(resultado.ruta) as archivo:
+            return archivo.read("documento.md").decode("utf-8")
+
+
+@pytest.fixture
+def escaneados() -> Escaneados:
+    """Los ayudantes de `Escaneados`: los módulos de prueba no pueden importar este archivo."""
+    return Escaneados()
