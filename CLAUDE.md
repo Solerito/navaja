@@ -37,6 +37,8 @@ Están en `.claude/skills/` y se instalaron tras leer todos sus archivos y consu
 ## Subagentes
 En `.claude/agents/`: `implementador`, `revisor`, `probador`, `guardian` y `documentador`. Flujo de cada tarea: implementador → revisor y probador en paralelo (y guardián si toca servidor, Docker o datos) → correcciones (dos rondas como máximo) → documentador → comprobación completa, commit, push de la rama y pull request → con la CI en verde, el coordinador lo fusiona y borra la rama → parar hasta la siguiente tarea.
 
+Modelos, en el frontmatter de cada agente y todos con `effort: high`: `implementador`, `revisor` y `probador` en Sonnet; `documentador` en Haiku; `guardian` sin `model`, con el de la sesión principal, porque vigila la seguridad y la privacidad. No se baja el revisor ni el probador a Haiku: son el filtro de calidad, y un fallo que se les escape cuesta otra ronda de correcciones.
+
 ## Comandos
 Web, desde `apps/web` (Node 24 o superior):
 - `npm ci`: instalar dependencias.
