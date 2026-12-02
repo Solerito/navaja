@@ -40,7 +40,7 @@ La 08b sale de una decisión del 2026-11-29: unir rechaza con `pdf-protegido` cu
 | N.º | Tarea | Horas | Estado |
 |---|---|---|---|
 | 12 | Conversión con PyMuPDF4LLM: títulos, listas, tablas sencillas e imágenes | 6 | fusionada (#20) |
-| 13 | Salida para Obsidian: `.md` o `.zip` con imágenes, enlaces `![[imagen]]` o estándar, vista previa y copiar | 5 | en revisión (#33) |
+| 13 | Salida para Obsidian: `.md` o `.zip` con imágenes, enlaces `![[imagen]]` o estándar, vista previa y copiar | 5 | fusionada (#33) |
 | 14 | Pruebas con PDF de referencia y aviso cuando el PDF es escaneado | 4 | pendiente |
 
 La 12 añade la herramienta de servidor `pdf-a-markdown` con PyMuPDF4LLM 2.2 y su modelo de maquetación (onnxruntime), dentro del proceso aislado ([decisión 0008](decisiones/0008-pdf-a-markdown-con-pymupdf4llm-dentro-del-proceso-aislado.md)); un tiempo máximo opcional por herramienta en la ficha (240 s para esta), y que la cola no admita un trabajo que caducaría antes de terminar. Límite de 150 páginas, decidido por Unai con medidas: con un hilo, unos 0,44 s por página en blanco, entre 0,76 y 1,1 s por página densa y hasta 3,8 s en casos raros. Los detalles, en `docs/arquitectura.md` («PDF a Markdown en el servidor»).
