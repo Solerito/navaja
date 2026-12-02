@@ -30,6 +30,11 @@ export type CodigoError =
   | "pdf-danado"
   /** Ninguno de los archivos tiene páginas. */
   | "sin-paginas"
+  /**
+   * Todas las páginas del PDF son imágenes sin texto y el servidor no lee el texto
+   * de las imágenes (modo Rápido de `pdf-a-markdown`).
+   */
+  | "pdf-escaneado"
   /** El navegador se ha quedado sin memoria (archivos demasiado grandes para el equipo). */
   | "sin-memoria"
   | "opciones-no-validas"
@@ -50,11 +55,15 @@ export type CodigoError =
  *   PDF reescrito (comprimido o unido), en el que la firma ya no vale.
  * - «imagenes-omitidas»: el Markdown no lleva todas las imágenes del PDF
  *   (pasaban de los topes de número o de tamaño, o no se han podido extraer).
+ * - «paginas-escaneadas»: algunas páginas del PDF parecen escaneadas (son una
+ *   imagen, sin texto) y su texto no está en el Markdown: el servidor no lee el
+ *   texto de las imágenes.
  */
 export type Aviso =
   | "original-devuelto"
   | "firma-invalidada"
-  | "imagenes-omitidas";
+  | "imagenes-omitidas"
+  | "paginas-escaneadas";
 
 /** En qué punto va un trabajo del servidor, para explicarlo mientras se espera. */
 export type EtapaServidor =

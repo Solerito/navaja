@@ -19,6 +19,7 @@ CodigoError = Literal[
     "pdf-protegido",
     "pdf-danado",
     "sin-paginas",
+    "pdf-escaneado",
     "opciones-no-validas",
     "tiempo-agotado",
     "desconocido",
@@ -32,7 +33,9 @@ CodigoError = Literal[
 #   en el que la firma ya no vale.
 # - «imagenes-omitidas»: el Markdown no lleva todas las imágenes del PDF (pasaban de los topes
 #   de número o de tamaño, o no se han podido extraer).
-Aviso = Literal["original-devuelto", "firma-invalidada", "imagenes-omitidas"]
+# - «paginas-escaneadas»: algunas páginas del PDF parecen escaneadas (son una imagen, sin texto)
+#   y su texto no está en el Markdown, porque el modo Rápido no lee el texto de las imágenes.
+Aviso = Literal["original-devuelto", "firma-invalidada", "imagenes-omitidas", "paginas-escaneadas"]
 
 # Mensajes técnicos fijos, sin nombres de archivo. Los textos para el usuario viven en la web.
 MENSAJES: dict[CodigoError, str] = {
@@ -44,6 +47,7 @@ MENSAJES: dict[CodigoError, str] = {
     "pdf-protegido": "Un archivo está cifrado (con contraseña de apertura o con restricciones).",
     "pdf-danado": "Un archivo está dañado o no es un PDF que se pueda leer.",
     "sin-paginas": "Los archivos no tienen ninguna página.",
+    "pdf-escaneado": "El PDF es un escaneado: sus páginas son imágenes sin texto que leer.",
     "opciones-no-validas": "Las opciones no son válidas para la herramienta.",
     "tiempo-agotado": "La herramienta ha pasado de su tiempo máximo.",
     "desconocido": "La herramienta ha fallado.",

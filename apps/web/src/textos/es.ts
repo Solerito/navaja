@@ -169,6 +169,8 @@ export const textos = {
       "Un PDF de los que has elegido tenía una firma digital y en el resultado ya no es válida. Si necesitas la firma, usa el original.",
     "imagenes-omitidas":
       "Algunas imágenes del PDF no están en el resultado: eran demasiadas o demasiado grandes, o no se han podido extraer.",
+    "paginas-escaneadas":
+      "Algunas páginas del PDF parecen escaneadas: son imágenes y esta herramienta no lee su texto (no hace OCR). Falta el texto de esas páginas.",
   } satisfies Record<Aviso, string>,
   /** Unidades de tamaño; reciben la cifra ya formateada en español. */
   tamanos: {
@@ -239,7 +241,7 @@ export const textos = {
        * se descarga lo dice cada opción de «Imágenes».
        */
       antesDeSubir: (paginas: number) =>
-        `No admite PDF protegidos con contraseña o con restricciones (de impresión, copia o edición) ni de más de ${paginas} páginas.`,
+        `No admite PDF protegidos con contraseña o con restricciones (de impresión, copia o edición) ni de más de ${paginas} páginas. Tampoco lee el texto de las imágenes (no hace OCR): un PDF escaneado, con todas sus páginas hechas de imágenes sin texto, no se convierte, y si solo lo son algunas, falta el texto de esas páginas.`,
       imagenes: {
         titulo: "Imágenes",
         valores: {
@@ -308,6 +310,8 @@ export const textos = {
     "pdf-danado":
       "Uno de los archivos está dañado o no es un PDF válido. Prueba a abrirlo y guardarlo de nuevo como PDF.",
     "sin-paginas": "Los archivos elegidos no tienen ninguna página.",
+    "pdf-escaneado":
+      "Este PDF parece escaneado: sus páginas son imágenes y esta herramienta no lee el texto de las imágenes (no hace OCR). No hay nada que descargar.",
     "sin-memoria": `Este dispositivo se ha quedado sin memoria al procesar los archivos. Prueba ${consejos.memoria}`,
     "opciones-no-validas":
       "Las opciones elegidas no son válidas para esta herramienta.",

@@ -41,9 +41,11 @@ La 08b sale de una decisión del 2026-11-29: unir rechaza con `pdf-protegido` cu
 |---|---|---|---|
 | 12 | Conversión con PyMuPDF4LLM: títulos, listas, tablas sencillas e imágenes | 6 | fusionada (#20) |
 | 13 | Salida para Obsidian: `.md` o `.zip` con imágenes, enlaces `![[imagen]]` o estándar, vista previa y copiar | 5 | fusionada (#33) |
-| 14 | Pruebas con PDF de referencia y aviso cuando el PDF es escaneado | 4 | pendiente |
+| 14 | Pruebas con PDF de referencia y aviso cuando el PDF es escaneado | 4 | en revisión (#37) |
 
 La 12 añade la herramienta de servidor `pdf-a-markdown` con PyMuPDF4LLM 2.2 y su modelo de maquetación (onnxruntime), dentro del proceso aislado ([decisión 0008](decisiones/0008-pdf-a-markdown-con-pymupdf4llm-dentro-del-proceso-aislado.md)); un tiempo máximo opcional por herramienta en la ficha (240 s para esta), y que la cola no admita un trabajo que caducaría antes de terminar. Límite de 150 páginas, decidido por Unai con medidas: con un hilo, unos 0,44 s por página en blanco, entre 0,76 y 1,1 s por página densa y hasta 3,8 s en casos raros. Los detalles, en `docs/arquitectura.md` («PDF a Markdown en el servidor»).
+
+La 14 añade a `pdf-a-markdown` la clasificación de páginas escaneadas, antes del modelo de maquetación y en una sola pasada con MuPDF. Una página es escaneada si tiene 20 caracteres o menos y sus imágenes tapan al menos la mitad; si las tapan entre la mitad y tres cuartas partes, además no puede tener más de 16 imágenes. Si ninguna página tiene texto y alguna es escaneada, el PDF da el error `pdf-escaneado` y no hay descarga; si solo algunas lo son, sale el Markdown con el aviso `paginas-escaneadas` (decisión de Unai, 2026-12-02). Las líneas que se repiten en las páginas casi enteras (sellos) no cuentan. Hay pruebas nuevas con un corpus de referencia generado en código con PyMuPDF, sin binarios de terceros: los `.md` esperados están en `apps/api/tests/referencia/pdf_a_markdown/` y se comparan exactos. Los textos de error y aviso están en `es.ts`, y `antesDeSubir` dice que no se lee el texto de las imágenes (no hay OCR). Los detalles, en `docs/arquitectura.md` («PDF a Markdown en el servidor»).
 
 La 13 añade a `pdf-a-markdown` dos opciones: `enlaces` (`estandar`, `![](...)`, u `obsidian`, `![[...]]`) e `imagenes` (`incluir` u `omitir`, que da siempre `documento.md` sin extraer imágenes ni avisar). Las imágenes van en `imagenes-<id>/`, con un id de 6 caracteres al azar en cada conversión, para que dos conversiones en la misma carpeta del vault no se pisen. En la web, debajo de la descarga, la vista previa y «Copiar Markdown», con markdown-it (dependencia nueva, aprobada por Unai el 2026-12-02) y un lector de `.zip` propio ([decisión 0009](decisiones/0009-vista-previa-con-markdown-it-y-lector-de-zip-propio.md)), y una CSP parcial en Caddy. Los detalles, en `docs/arquitectura.md` («PDF a Markdown en el servidor», «Vista previa del Markdown en el navegador» y «Delante, Caddy»).
 
@@ -136,7 +138,6 @@ Queda de la tarea 12 (PDF a Markdown):
 - El texto monoespaciado dentro de una celda de tabla sale como texto escapado, no como código en línea: PyMuPDF4LLM escribe las celdas durante el análisis, antes de que se marque el código.
 - Decidido (2026-11-30): las URL sueltas del texto (`https://...`) se quedan como están. Obsidian las convierte en enlaces al pintar el `.md`, pero solo se abren si se pulsan: nada se carga al abrir el archivo, que es lo que promete la herramienta. Escaparlas (`https\://`) estropearía el texto que se copia.
 - Hecho: un `---` al principio del documento sale escapado (`\---`), para que Obsidian no lea lo que sigue como propiedades (YAML).
-- Un PDF escaneado sale con un `.md` casi vacío y sin aviso, porque va sin OCR: el aviso es de la tarea 14.
 
 Para la tarea 13 (salida para Obsidian, vista previa y copiar):
 - Hecho: la vista previa sanea por su cuenta el Markdown, aunque el servidor ya lo neutraliza (`pdf-a-markdown/pintar.ts`):
@@ -153,6 +154,16 @@ Para la tarea 13 (salida para Obsidian, vista previa y copiar):
   - Comprobar a mano a través del proxy, con la consola abierta, que la CSP no da violaciones en las miniaturas de unir, en las imágenes de la vista previa y en la página de error 5xx. También `DecompressionStream`, el portapapeles y la vista previa a 360 px y con un lector de pantalla (tarea 19).
   - Deuda: `Grupo` de `pdf-a-markdown/selector-opciones.tsx` repite el `fieldset` de `comprimir/selector-nivel.tsx`. Se podría llevar a `componentes/`.
   - `npm audit` avisa de `ws` 8.22.2 (gravedad alta), que trae `happy-dom`, solo para las pruebas. Ya estaba antes de esta tarea.
+
+Queda de la tarea 14 (PDF a Markdown, escaneados y referencia):
+- El texto del PDF con `_palabra_` o `*palabra*` sale sin escapar y se ve en cursiva, perdiendo los signos. Es fidelidad, no seguridad: nada se activa. Lo fija `test_el_enfasis_escrito_en_el_pdf_sale_escapado`, con `xfail(strict=True)`.
+- Una frase que empieza por `# ` o `1. ` pasa a título o lista del modelo y pierde su marca. No hay prueba.
+- Texto convertido en trazos vectoriales: el `.md` sale vacío y sin aviso, porque la página no es escaneada (no tiene imágenes que la tapen) ni tiene texto.
+- Una capa de texto basura sobre un escaneado (espacios de ancho cero, `�` o puntos): cuenta como texto, así que el `.md` sale casi vacío sin aviso.
+- Falsos positivos: la caja envolvente de imágenes giradas puede ser hasta el doble de lo que se ve; diapositivas hechas de imágenes, o una foto a página completa, con títulos de 20 caracteres o menos, cuentan como escaneadas. Una portada corta con más páginas escaneadas da error `pdf-escaneado`.
+- Un escaneado de una sola página con un sello de más de 20 caracteres pasa como página con texto, porque con una sola página no hay con qué comparar el sello.
+- El aviso `paginas-escaneadas` tapa `imagenes-omitidas` (el resultado solo lleva un aviso), así que si además faltan imágenes, la web no lo dice.
+- Las pruebas de escaneados tardan unos 110 s en local, porque `insert_image` es lento al montar muchas imágenes.
 
 Para el servidor en general (desde la tarea 12):
 - Pasar pip-audit u osv-scanner sobre `uv.lock` en la CI: la API trae ahora más código nativo (onnxruntime, numpy, protobuf) y Dependabot solo avisa de lo que ya conoce GitHub.

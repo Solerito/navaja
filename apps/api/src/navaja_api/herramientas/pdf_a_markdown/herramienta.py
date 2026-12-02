@@ -11,6 +11,11 @@ Opciones:
 - `imagenes`: `incluir` (lo de arriba) u `omitir`: no se extrae ninguna imagen y el resultado es
   siempre `documento.md`, sin el aviso `imagenes-omitidas` (lo ha pedido el usuario).
 
+Sin OCR: el modo Rápido no lee el texto de las imágenes. Un PDF escaneado entero (todas sus
+páginas son una imagen, sin texto) falla con `pdf-escaneado` y no devuelve nada; si solo lo son
+algunas páginas, el Markdown lleva el aviso `paginas-escaneadas`, que gana a `imagenes-omitidas`
+y sale también con `omitir` (ver `rapido.py`).
+
 Este módulo lo importan el registro y el proceso de la API: no carga PyMuPDF, PyMuPDF4LLM ni
 onnxruntime. Los carga `rapido.convertir`, dentro de `ejecutar`, en el proceso del trabajo y
 después de que este se aísle.
