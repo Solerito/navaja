@@ -77,8 +77,8 @@ jobs:
       # sha256 de `uv-x86_64-unknown-linux-gnu.tar.gz` de esa versión.
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: 0.13.10
-          checksum: bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c
+          version: 0.13.11
+          checksum: 302504ac093f11a479d0618c2ebacd08ebeae16eb396b95a306a303a1a5ae6e3
           enable-cache: true
           cache-dependency-glob: apps/api/uv.lock
       # Ghostscript para las pruebas de `comprimir`. Con `CI` definida (GitHub
