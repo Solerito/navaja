@@ -9,7 +9,7 @@
 # uv en una etapa propia y no en `COPY --from=imagen`: así es una línea FROM
 # más, que Dependabot y las pruebas ven. Misma versión exacta que en la CI
 # (`.github/workflows/ci.yml`); una prueba lo comprueba.
-FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
+FROM ghcr.io/astral-sh/uv:0.13.11@sha256:1ea230654c80de5037be1cee4885211349a1cbae3606d4d69c9bd975783759e1 AS uv
 
 FROM python:3.13.18-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90 AS construccion
 COPY --from=uv /uv /bin/uv
