@@ -386,6 +386,49 @@ describe("Caddy: filtros antes de los servicios", () => {
   });
 });
 
+describe("Caddy: CSP parcial de la web", () => {
+  const POLITICA =
+    "img-src 'self' blob:; connect-src 'self'; media-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'self'";
+  /** El bloque `handle { ... }` de la web: desde su `handle {` hasta `reverse_proxy web`. */
+  const bloqueWeb = (() => {
+    const proxy = caddy.indexOf("reverse_proxy web:");
+    const inicio = caddy.lastIndexOf("handle {", proxy);
+    expect(inicio).toBeGreaterThan(-1);
+    return caddy.slice(inicio, proxy);
+  })();
+  const directivas = (texto: string) =>
+    [...texto.matchAll(/Content-Security-Policy "([^"]*)"/g)].map((m) => m[1]);
+
+  it("la web lleva la política, diferida para que valga también en su página de error", () => {
+    expect(bloqueWeb).toMatch(
+      /header \{\s*Content-Security-Policy "[^"]*"\s*defer\s*\}/,
+    );
+    expect(directivas(bloqueWeb)).toEqual([POLITICA]);
+    // Una sola vez en todo el Caddyfile: la API responde JSON y no la necesita.
+    expect(directivas(caddy)).toEqual([POLITICA]);
+  });
+
+  it("imágenes solo propias o blob: y sin lo que es de la tarea 18", () => {
+    const partes = new Map(
+      POLITICA.split(";").map((parte) => {
+        const [nombre, ...valores] = parte.trim().split(/\s+/);
+        return [nombre, valores] as const;
+      }),
+    );
+    expect(partes.get("img-src")).toEqual(["'self'", "blob:"]);
+    expect(partes.get("connect-src")).toEqual(["'self'"]);
+    expect(partes.get("form-action")).toEqual(["'self'"]);
+    for (const nombre of ["media-src", "object-src", "frame-src", "base-uri"]) {
+      expect(partes.get(nombre)).toEqual(["'none'"]);
+    }
+    // Los scripts en línea de Next necesitan un nonce o un hash: tarea 18.
+    for (const nombre of ["default-src", "script-src", "style-src"]) {
+      expect(partes.has(nombre)).toBe(false);
+    }
+    expect(POLITICA).not.toContain("data:");
+  });
+});
+
 describe("Caddy: página de error", () => {
   const fragmento = (() => {
     const inicio = caddy.indexOf("(pagina_error) {");
@@ -1121,13 +1164,24 @@ describe("CI: script de comprobación de los contenedores", () => {
       'filename="documento.zip"',
       "^content-type: application/zip",
       "grep -qF 'herramienta=pdf-a-markdown' \"$registros\"",
-      'for secreto in "$id_markdown" "$(basename "$pdf_markdown")" \'marca-pdf-a-markdown\'; do',
+      'for secreto in "$id_markdown" "$(basename "$pdf_markdown")" \'marca-pdf-a-markdown\' \\',
+      // Ni la carpeta al azar del resultado ni la opción elegida.
+      "  \"$carpeta_markdown\" 'obsidian'; do",
+      // Con enlaces de Obsidian; la carpeta sale de leer el `.zip`.
+      'X-Navaja-Opciones: {"enlaces":"obsidian","imagenes":"incluir"}',
+      "carpeta_markdown=$(",
     ]) {
       expect(script).toContain(orden);
     }
     // Antes de leer los registros y de parar la API.
     expect(script.indexOf("herramienta=pdf-a-markdown")).toBeLessThan(
       script.indexOf("docker compose logs --no-color api proxy"),
+    );
+  });
+
+  it("comprueba que la web llega con la CSP del proxy", () => {
+    expect(script).toContain(
+      `grep -qiF "content-security-policy: img-src 'self' blob:; connect-src 'self';" "$cabeceras"`,
     );
   });
 

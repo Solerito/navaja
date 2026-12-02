@@ -39,11 +39,13 @@ La 08b sale de una decisión del 2026-11-29: unir rechaza con `pdf-protegido` cu
 
 | N.º | Tarea | Horas | Estado |
 |---|---|---|---|
-| 12 | Conversión con PyMuPDF4LLM: títulos, listas, tablas sencillas e imágenes | 6 | en revisión (#20) |
-| 13 | Salida para Obsidian: `.md` o `.zip` con imágenes, enlaces `![[imagen]]` o estándar, vista previa y copiar | 5 | pendiente |
+| 12 | Conversión con PyMuPDF4LLM: títulos, listas, tablas sencillas e imágenes | 6 | fusionada (#20) |
+| 13 | Salida para Obsidian: `.md` o `.zip` con imágenes, enlaces `![[imagen]]` o estándar, vista previa y copiar | 5 | en revisión (#33) |
 | 14 | Pruebas con PDF de referencia y aviso cuando el PDF es escaneado | 4 | pendiente |
 
 La 12 añade la herramienta de servidor `pdf-a-markdown` con PyMuPDF4LLM 2.2 y su modelo de maquetación (onnxruntime), dentro del proceso aislado ([decisión 0008](decisiones/0008-pdf-a-markdown-con-pymupdf4llm-dentro-del-proceso-aislado.md)); un tiempo máximo opcional por herramienta en la ficha (240 s para esta), y que la cola no admita un trabajo que caducaría antes de terminar. Límite de 150 páginas, decidido por Unai con medidas: con un hilo, unos 0,44 s por página en blanco, entre 0,76 y 1,1 s por página densa y hasta 3,8 s en casos raros. Los detalles, en `docs/arquitectura.md` («PDF a Markdown en el servidor»).
+
+La 13 añade a `pdf-a-markdown` dos opciones: `enlaces` (`estandar`, `![](...)`, u `obsidian`, `![[...]]`) e `imagenes` (`incluir` u `omitir`, que da siempre `documento.md` sin extraer imágenes ni avisar). Las imágenes van en `imagenes-<id>/`, con un id de 6 caracteres al azar en cada conversión, para que dos conversiones en la misma carpeta del vault no se pisen. En la web, debajo de la descarga, la vista previa y «Copiar Markdown», con markdown-it (dependencia nueva, aprobada por Unai el 2026-12-02) y un lector de `.zip` propio ([decisión 0009](decisiones/0009-vista-previa-con-markdown-it-y-lector-de-zip-propio.md)), y una CSP parcial en Caddy. Los detalles, en `docs/arquitectura.md` («PDF a Markdown en el servidor», «Vista previa del Markdown en el navegador» y «Delante, Caddy»).
 
 ## Fase 1d: PDF a Markdown, modo Preciso
 
@@ -135,16 +137,22 @@ Queda de la tarea 12 (PDF a Markdown):
 - Decidido (2026-11-30): las URL sueltas del texto (`https://...`) se quedan como están. Obsidian las convierte en enlaces al pintar el `.md`, pero solo se abren si se pulsan: nada se carga al abrir el archivo, que es lo que promete la herramienta. Escaparlas (`https\://`) estropearía el texto que se copia.
 - Hecho: un `---` al principio del documento sale escapado (`\---`), para que Obsidian no lea lo que sigue como propiedades (YAML).
 - Un PDF escaneado sale con un `.md` casi vacío y sin aviso, porque va sin OCR: el aviso es de la tarea 14.
-- Hecho: una imagen se guarda en JPEG (`.jpg`, calidad 85) si ocupa menos de la mitad que en PNG, lo que pasa con las fotos; los gráficos se quedan en PNG.
 
 Para la tarea 13 (salida para Obsidian, vista previa y copiar):
-- La vista previa pinta Markdown hecho con texto de un PDF ajeno. Aunque el servidor ya lo neutraliza, la vista previa debe sanearlo por su cuenta:
+- Hecho: la vista previa sanea por su cuenta el Markdown, aunque el servidor ya lo neutraliza (`pdf-a-markdown/pintar.ts`):
   - sin HTML crudo, salvo `<br>`, `<sup>`, `<u>` y `<mark>` sin atributos;
-  - imágenes solo con rutas que cumplan `^imagenes/imagen-\d{3}\.(png|jpg)$`, servidas como `blob:` con el tipo que corresponde a la extensión (`image/png` o `image/jpeg`) desde el `.zip` ya descargado, nunca desde la red;
+  - imágenes solo con rutas que cumplan `^imagenes-[a-z0-9]{6}/imagen-\d{3}\.(png|jpg)$` y estén en el `.zip` ya descargado, servidas como `blob:` con el tipo que corresponde a la extensión (`image/png` o `image/jpeg`), nunca desde la red;
   - los bloques de código como texto plano, sin mermaid ni fórmulas;
-  - enlaces automáticos solo para `http` y `https`, con `rel="noopener noreferrer nofollow"`;
-  - y la CSP con `img-src 'self' blob:`.
-- Los enlaces de Obsidian (`![[imagen]]`) que añada como opción deben marcarse en origen igual que las líneas de imagen de hoy (ver `docs/arquitectura.md`, «PDF a Markdown en el servidor»).
+  - enlaces, también los automáticos, solo para `http` y `https`, con `rel="noopener noreferrer nofollow"`;
+  - y la CSP con `img-src 'self' blob:`, puesta en Caddy.
+- Hecho: los enlaces de Obsidian (`![[imagen]]`) salen de la misma línea de imagen que ya se reconocía en origen: la línea entera con una ruta del `.zip`, que el PDF no puede escribir de antemano porque no conoce el id al azar de la carpeta.
+- Queda de la tarea 13:
+  - En la vista previa, el envoltorio de las tablas anchas (`<div class="tabla">`, en `pintar.ts`) no recibe foco: en Safari no se desplaza con el teclado (tarea 19).
+  - Los títulos del documento salen como `<h1>` a `<h6>` dentro de la página, por debajo de «Vista previa», y se mezclan con los de la página al navegar por títulos con un lector de pantalla. Se podrían bajar de nivel al pintar (tarea 19).
+  - `ceder()` en `leer-resultado.ts` usa `setTimeout(0)`, que el navegador limita a una vez por segundo en una pestaña en segundo plano: con un `.zip` en el tope, la vista previa tarda cerca de un minuto si se cambia de pestaña mientras se prepara. La descarga no se ve afectada.
+  - Comprobar a mano a través del proxy, con la consola abierta, que la CSP no da violaciones en las miniaturas de unir, en las imágenes de la vista previa y en la página de error 5xx. También `DecompressionStream`, el portapapeles y la vista previa a 360 px y con un lector de pantalla (tarea 19).
+  - Deuda: `Grupo` de `pdf-a-markdown/selector-opciones.tsx` repite el `fieldset` de `comprimir/selector-nivel.tsx`. Se podría llevar a `componentes/`.
+  - `npm audit` avisa de `ws` 8.22.2 (gravedad alta), que trae `happy-dom`, solo para las pruebas. Ya estaba antes de esta tarea.
 
 Para el servidor en general (desde la tarea 12):
 - Pasar pip-audit u osv-scanner sobre `uv.lock` en la CI: la API trae ahora más código nativo (onnxruntime, numpy, protobuf) y Dependabot solo avisa de lo que ya conoce GitHub.
@@ -169,15 +177,19 @@ Para la tarea 17 (consentimiento del modo Preciso):
 - La etiqueta de IA debe decir qué se envía y a quién, cuando se sepa.
 
 Para la tarea 18 (límites y cabeceras de seguridad):
-- La CSP debe incluir `connect-src 'self'` y `form-action 'self'`.
-- Por la herramienta de unir (tarea 07): `img-src 'self' blob:` para las miniaturas; `worker-src 'self'`, comprobando que basta con los workers de Turbopack (cargan sus trozos con `importScripts` desde `/_next/static`), y `script-src` sin `'unsafe-eval'` (pdf.js 6 ya no usa `eval`).
+- Hecho en la tarea 13: Caddy pone a la web una CSP parcial, `img-src 'self' blob:; connect-src 'self'; media-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'self'`, también en la página que sustituye a los 5xx de la web (ver `docs/arquitectura.md`, «Delante, Caddy»). La fijan `infraestructura.test.ts` y el script de los contenedores.
+- Queda de la CSP:
+  - `script-src` con nonce, sin `'unsafe-inline'` ni `'unsafe-eval'` (pdf.js 6 ya no usa `eval`): Next pone scripts en línea;
+  - `style-src` y `default-src`;
+  - `worker-src 'self'`, comprobando que basta con los workers de Turbopack (cargan sus trozos con `importScripts` desde `/_next/static`);
+  - quizá también en las páginas de `handle_errors` (servicio caído, ruta larga), que hoy van sin CSP porque son HTML fijo.
 - Next guarda en un `Map` sin límite (`SharedCacheControls`) una entrada por cada ruta distinta: unos 0,6 KB con rutas cortas, más con rutas largas (Caddy corta en 512 caracteres). Con muchísimas URL inventadas bajo `/herramientas/*`, la web puede agotar sus 512 MB y reiniciarse. Hecho en parte: `src/proxy.ts` reescribe a una ruta fija los ids que no están en el registro, así que las URL inventadas bajo `/herramientas/*` ya no suman entradas. Faltan los límites por IP también para la web.
 - En la API, un tope de subidas simultáneas por IP y un presupuesto de bytes por IP: hoy una sola IP puede ocupar toda la cola y todo el presupuesto de la carpeta de trabajos.
 - Una reserva o un trabajo vivo por IP como mucho: con el control de admisión de la tarea 12, tres trabajos de `pdf-a-markdown` (240 s) llenan la espera y la cola rechaza a todos los demás.
 - Caddy pasa `CF-Connecting-IP` y `X-Real-IP` tal como llegan. Hace falta una red propia para el conector del túnel y el proxy, `trusted_proxies` con el conector y `client_ip_headers CF-Connecting-IP`. En uvicorn, nunca `--forwarded-allow-ips '*'`.
 
 Para la tarea 19 (extremo a extremo y accesibilidad):
-- Revisar la interfaz a 360 px y con un lector de pantalla real.
+- Revisar la interfaz a 360 px y con un lector de pantalla real, también la vista previa de PDF a Markdown (ver «Queda de la tarea 13»: tablas anchas con el teclado y niveles de los títulos).
 - Comprobar en una navegación real con `<Link>` que el flujo vuelve a cero al ocultarse con `<Activity>`.
 
 Para la tarea 21 (despliegue):

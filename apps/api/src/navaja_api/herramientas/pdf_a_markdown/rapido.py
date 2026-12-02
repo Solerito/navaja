@@ -51,7 +51,10 @@ que genera PyMuPDF4LLM (`<br>`, `<sup>`, `<u>`, `<mark>`), y una línea que empi
 pie. Solo quedan activos lo que genera la herramienta, marcado en origen con no-caracteres de
 Unicode (`_MARCAS`) que antes se quitan de todo el texto del PDF:
 
-- las líneas de imagen `![](imagenes/imagen-NNN.png)` (o `.jpg`), con rutas que están en el `.zip`;
+- las líneas de imagen `![](imagenes-<id>/imagen-NNN.png)` (o `.jpg`), con rutas que están en el
+  `.zip`; con `enlaces="obsidian"`, la misma línea sale como `![[imagenes-<id>/imagen-NNN.png]]`.
+  Se reconocen por la línea entera que escribe PyMuPDF4LLM con una ruta propia, y el `<id>` sale
+  de `secrets` en cada conversión: el texto del PDF no lo puede adivinar;
 - las `|` que separan las celdas de una tabla (las de dentro de una celda van escapadas);
 - los bloques de código (texto monoespaciado): su contenido va tal cual, entre vallas de acentos
   graves más largas que cualquier serie de acentos de dentro, y sin lenguaje (Dataview solo
@@ -60,15 +63,18 @@ Unicode (`_MARCAS`) que antes se quitan de todo el texto del PDF:
   `=` o `$=` (una consulta de Dataview), sale como texto normal, escapado.
 
 Imágenes: el modelo marca las zonas de imagen (fotos, gráficos, fórmulas) y aquí se pinta cada una
-a 150 ppp como mucho, con nombres fijos (`imagenes/imagen-001.png`...), nunca sacados del PDF. Se
-guarda en JPEG (`.jpg`) solo si ocupa menos de la mitad que en PNG, lo que pasa con las fotos; los
-gráficos y los dibujos, con colores planos, se quedan en PNG. Se saltan las diminutas y las de un
-solo color; las repetidas (un logotipo en cada página) se guardan una vez. Con topes de número, de
-píxeles por imagen y de bytes entre todas. Con los topes llenos ya no se pinta ninguna, salvo las
+a 150 ppp como mucho, con nombres propios (`imagenes-<id>/imagen-001.png`...), nunca sacados del
+PDF. El `<id>` son seis caracteres `[a-z0-9]` al azar (`secrets`), nuevos en cada conversión: así
+no chocan dos conversiones descomprimidas en la misma carpeta. Se guarda en JPEG (`.jpg`) solo si
+ocupa menos de la mitad que en PNG, lo que pasa con las fotos; los gráficos y los dibujos, con
+colores planos, se quedan en PNG. Se saltan las diminutas y las de un solo color; las repetidas
+(un logotipo en cada página) se guardan una vez. Con topes de número, de píxeles por imagen y de
+bytes entre todas. Con los topes llenos ya no se pinta ninguna, salvo las
 que parecen repetidas de una guardada (imágenes del PDF de las mismas dimensiones y la misma zona),
 que se pintan para confirmarlo. Lo que no cabe (o no se puede pintar, por ejemplo una imagen enorme
 que no cabe en la memoria del trabajo) se deja fuera y el resultado lleva el aviso
-`imagenes-omitidas`.
+`imagenes-omitidas`. Con `con_imagenes=False` (la opción `omitir`) no se pinta ninguna: el resultado
+es siempre `documento.md`, sin líneas de imagen y sin aviso.
 
 Tiempo: el trabajo para antes de que lo mate el servidor (`MARGEN_TIEMPO_S`), borra lo escrito
 a medias y responde `tiempo-agotado`. En POSIX, con una alarma (`SIGALRM`), que corta también a
@@ -82,6 +88,7 @@ import hashlib
 import math
 import os
 import re
+import secrets
 import shutil
 import signal
 import threading
@@ -90,7 +97,7 @@ import warnings
 import zipfile
 from collections.abc import Iterable, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from navaja_api.config import MIB
 from navaja_api.herramientas.contrato import Aviso, CodigoError, ErrorHerramienta, Resultado
@@ -103,10 +110,20 @@ if TYPE_CHECKING:
 NOMBRE_MD = "documento.md"
 NOMBRE_ZIP = "documento.zip"
 NOMBRE_PARCIAL = "documento.parcial"
-CARPETA_IMAGENES = "imagenes"
+PREFIJO_IMAGENES = "imagenes-"
+"""La carpeta de las imágenes es `imagenes-<id>`, con `<id>` de `_nuevo_id`."""
+_ALFABETO_ID = "abcdefghijklmnopqrstuvwxyz0123456789"
+_LONGITUD_ID = 6
 CARPETA_MOTOR = ".motor"
 """`HOME`, carpetas XDG y directorio actual de la conversión, dentro de la del trabajo. Se borra
 al terminar, con lo que hayan escrito las bibliotecas."""
+
+# Opciones de la herramienta (`herramienta.Opciones`), aquí para que las use la conversión sin
+# importar `herramienta.py`, que importa este módulo.
+Enlaces = Literal["estandar", "obsidian"]
+"""Cómo se escriben los enlaces a las imágenes: `![](ruta)` o `![[ruta]]`."""
+Imagenes = Literal["incluir", "omitir"]
+"""Si se extraen las imágenes (`.zip`) o solo se escribe el `.md`."""
 
 # El trabajo para este margen antes de que se acabe su tiempo (o a la mitad, si queda poco),
 # para borrar lo escrito y responder `tiempo-agotado` él mismo.
@@ -562,12 +579,24 @@ def _quitar_cabeceras_repetidas(analizado: Any) -> None:
         pagina.boxes = quedan
 
 
+def _nuevo_id() -> str:
+    """Seis caracteres `[a-z0-9]` al azar, de `secrets` (en Linux, la llamada `getrandom`, que el
+    filtro de seccomp del trabajo no prohíbe). Nunca salen del PDF."""
+    return "".join(secrets.choice(_ALFABETO_ID) for _ in range(_LONGITUD_ID))
+
+
+def carpeta_de_imagenes() -> str:
+    """Nombre nuevo de la carpeta de las imágenes: `imagenes-<id>`."""
+    return f"{PREFIJO_IMAGENES}{_nuevo_id()}"
+
+
 class _Imagenes:
     """Las imágenes extraídas, escritas según salen en el `.zip` a medias (`parcial`), que solo
-    se crea con la primera."""
+    se crea con la primera, dentro de la carpeta `carpeta` del `.zip`."""
 
-    def __init__(self, parcial: Path) -> None:
+    def __init__(self, parcial: Path, carpeta: str) -> None:
         self.parcial = parcial
+        self.carpeta = carpeta
         self.zip: zipfile.ZipFile | None = None
         self.cantidad = 0
         self.bytes = 0
@@ -598,7 +627,7 @@ class _Imagenes:
                 self.zip = zipfile.ZipFile(self.parcial, "w")
             self.cantidad += 1
             extension = "jpg" if datos.startswith(_FIRMA_JPEG) else "png"
-            ruta = f"{CARPETA_IMAGENES}/imagen-{self.cantidad:03d}.{extension}"
+            ruta = f"{self.carpeta}/imagen-{self.cantidad:03d}.{extension}"
             # PNG y JPEG ya van comprimidos: se guardan tal cual.
             self.zip.writestr(_entrada_zip(ruta), datos, compress_type=zipfile.ZIP_STORED)
             self.bytes += len(datos)
@@ -770,15 +799,23 @@ def _valla(lineas: list[str]) -> str:
     return "`" * max(3, max((_serie_mas_larga(linea) for linea in lineas), default=0) + 1)
 
 
-def _limpiar_markdown(texto: str, rutas_de_imagenes: Iterable[str] = ()) -> bytes:
+def _enlace_de_imagen(ruta: str, enlaces: Enlaces) -> str:
+    return f"![[{ruta}]]" if enlaces == "obsidian" else f"![]({ruta})"
+
+
+def _limpiar_markdown(
+    texto: str, rutas_de_imagenes: Iterable[str] = (), enlaces: Enlaces = "estandar"
+) -> bytes:
     """Neutraliza el marcado que venga del PDF, deja como mucho una línea en blanco seguida
     (fuera de los bloques de código) y termina con un salto de línea. Nunca vacío: la web no
     acepta un resultado de 0 bytes.
 
-    Solo quedan activos lo que genera la herramienta: las líneas de imagen (`![](ruta)`, con una
-    ruta de `rutas_de_imagenes`), los bloques de código, el código en línea y las barras de las
-    tablas (ver el principio del módulo)."""
-    nuestras = {f"![]({ruta})" for ruta in rutas_de_imagenes}
+    Solo quedan activos lo que genera la herramienta: las líneas de imagen (`![](ruta)`, tal
+    como la escribe PyMuPDF4LLM, con una ruta de `rutas_de_imagenes`; con `enlaces="obsidian"`
+    sale como `![[ruta]]`), los bloques de código, el código en línea y las barras de las
+    tablas (ver el principio del módulo). Cualquier otra línea, también un `![[...]]` del PDF,
+    sale escapada."""
+    nuestras = {f"![]({ruta})": _enlace_de_imagen(ruta, enlaces) for ruta in rutas_de_imagenes}
     lineas = texto.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     salida: list[str] = []
     en_blanco = 0
@@ -797,8 +834,8 @@ def _limpiar_markdown(texto: str, rutas_de_imagenes: Iterable[str] = ()) -> byte
             en_blanco = 0
             continue
         linea = _MARCAS_DE_TEXTO_EN_IMAGEN.sub("", linea)
-        if linea not in nuestras:
-            linea = _neutralizar(linea)
+        propia = nuestras.get(linea)
+        linea = _neutralizar(linea) if propia is None else propia
         if _LINEA_EN_BLANCO.fullmatch(linea):
             en_blanco += 1
             if en_blanco > 1:
@@ -813,11 +850,20 @@ def _limpiar_markdown(texto: str, rutas_de_imagenes: Iterable[str] = ()) -> byte
     return (limpio + "\n").encode("utf-8", errors="replace")
 
 
-def _convertir(entrada: Path, carpeta: Path, paginas_maximas: int, fin: float) -> Resultado:
-    imagenes = _Imagenes(carpeta / NOMBRE_PARCIAL)
+def _convertir(
+    entrada: Path,
+    carpeta: Path,
+    paginas_maximas: int,
+    fin: float,
+    enlaces: Enlaces,
+    con_imagenes: bool,
+) -> Resultado:
+    imagenes = _Imagenes(carpeta / NOMBRE_PARCIAL, carpeta_de_imagenes())
     try:
         with _carpeta_del_motor(carpeta):
-            return _convertir_y_guardar(entrada, carpeta, paginas_maximas, fin, imagenes)
+            return _convertir_y_guardar(
+                entrada, carpeta, paginas_maximas, fin, imagenes, enlaces, con_imagenes
+            )
     finally:
         # Si falla a medias, el `.zip` se cierra antes de borrarlo (en Windows, abierto no se
         # puede borrar). Cerrarlo dos veces no hace nada. Un fallo al cerrar no tapa el código
@@ -826,8 +872,22 @@ def _convertir(entrada: Path, carpeta: Path, paginas_maximas: int, fin: float) -
             imagenes.cerrar()
 
 
+def _sin_imagenes(analizado: Any) -> None:
+    """Deja sin ruta todas las zonas de imagen, sin pintar ninguna (opción `omitir`)."""
+    for pagina in analizado.pages:
+        for caja in pagina.boxes:
+            if caja.boxclass in _CLASES_DE_IMAGEN:
+                caja.image = None
+
+
 def _convertir_y_guardar(
-    entrada: Path, carpeta: Path, paginas_maximas: int, fin: float, imagenes: _Imagenes
+    entrada: Path,
+    carpeta: Path,
+    paginas_maximas: int,
+    fin: float,
+    imagenes: _Imagenes,
+    enlaces: Enlaces,
+    con_imagenes: bool,
 ) -> Resultado:
     pymupdf, document_layout = _cargar_motor()
     parcial = imagenes.parcial
@@ -846,13 +906,16 @@ def _convertir_y_guardar(
         _comprobar_reloj(fin)
         _preparar_texto(pymupdf, document_layout, analizado)
         _quitar_cabeceras_repetidas(analizado)
-        _extraer_imagenes(pymupdf, documento, analizado, imagenes, fin, giros)
+        if con_imagenes:
+            _extraer_imagenes(pymupdf, documento, analizado, imagenes, fin, giros)
+        else:
+            _sin_imagenes(analizado)
         _comprobar_reloj(fin)
         texto = analizado.to_markdown(header=True, footer=True, show_progress=False)
     finally:
         documento.close()
         pymupdf.TOOLS.reset_mupdf_warnings()
-    markdown = _limpiar_markdown(texto, imagenes.rutas)
+    markdown = _limpiar_markdown(texto, imagenes.rutas, enlaces)
     if len(markdown) > MAXIMO_BYTES_MARKDOWN:
         raise ErrorHerramienta("desconocido")
     aviso: Aviso | None = "imagenes-omitidas" if imagenes.omitidas else None
@@ -892,10 +955,20 @@ def _borrar_salidas(carpeta: Path) -> None:
                 break
 
 
-def convertir(entrada: Path, carpeta: Path, *, paginas_maximas: int) -> Resultado:
+def convertir(
+    entrada: Path,
+    carpeta: Path,
+    *,
+    paginas_maximas: int,
+    enlaces: Enlaces = "estandar",
+    con_imagenes: bool = True,
+) -> Resultado:
     """Convierte `entrada` y escribe el resultado en `carpeta`. Lanza `ErrorHerramienta` sin
     rastro de la excepción original (puede llevar la ruta o trozos del contenido) y, si falla,
-    no deja nada escrito."""
+    no deja nada escrito.
+
+    `enlaces` elige cómo se enlazan las imágenes; con `con_imagenes=False` no se extrae
+    ninguna y el resultado es siempre `documento.md`."""
     # Absolutas: la conversión cambia de directorio actual (`_carpeta_del_motor`).
     entrada = Path(os.path.abspath(entrada))
     carpeta = Path(os.path.abspath(carpeta))
@@ -910,7 +983,9 @@ def convertir(entrada: Path, carpeta: Path, *, paginas_maximas: int) -> Resultad
         try:
             with _silencio():
                 alarma.armar(plazo)
-                resultado = _convertir(entrada, carpeta, paginas_maximas, fin)
+                resultado = _convertir(
+                    entrada, carpeta, paginas_maximas, fin, enlaces, con_imagenes
+                )
         except _TiempoAgotado:
             codigo = "tiempo-agotado"
         except ErrorHerramienta as error:

@@ -15,7 +15,7 @@ import textwrap
 import time
 import zipfile
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -33,8 +33,8 @@ CONTENIDO = "Zarzaparrilla"
 NOMBRE = "expediente reservado ñandú 0042"
 PDF = {"Content-Type": "application/pdf"}
 # Lo único que puede haber en el `.zip`.
-ENTRADA_ZIP = re.compile(r"documento\.md|imagenes/imagen-\d{3}\.(?:png|jpg)")
-ENLACE_IMAGEN = re.compile(r"!\[\]\((imagenes/imagen-\d{3}\.(?:png|jpg))\)")
+ENTRADA_ZIP = re.compile(r"documento\.md|imagenes-[a-z0-9]{6}/imagen-\d{3}\.(?:png|jpg)")
+ENLACE_IMAGEN = re.compile(r"!\[\]\((imagenes-[a-z0-9]{6}/imagen-\d{3}\.(?:png|jpg))\)")
 
 
 # --- PDF de prueba -------------------------------------------------------------------------------
@@ -155,8 +155,9 @@ def _markdown(resultado: Resultado) -> str:
 
 def _comprobar_zip(ruta: Path) -> tuple[str, set[str]]:
     """El `.zip` solo lleva `documento.md` y sus imágenes, con nombres fijos, sin carpetas, sin
-    rutas fuera de su carpeta ni enlaces simbólicos; cada imagen está enlazada desde el `.md` y
-    cada enlace a `imagenes/` tiene su imagen. Devuelve el `.md` y las imágenes."""
+    rutas fuera de su carpeta ni enlaces simbólicos; todas las imágenes en una sola carpeta
+    `imagenes-<id>/`; cada imagen está enlazada desde el `.md` y cada enlace a una imagen tiene
+    su imagen. Devuelve el `.md` y las imágenes."""
     with zipfile.ZipFile(ruta) as archivo:
         assert archivo.testzip() is None
         entradas = archivo.infolist()
@@ -174,8 +175,15 @@ def _comprobar_zip(ruta: Path) -> tuple[str, set[str]]:
                 assert archivo.read(nombre).startswith(b"\x89PNG\r\n\x1a\n")
     imagenes = set(nombres) - {"documento.md"}
     assert imagenes, "Un .zip sin imágenes debería ser un .md"
+    assert len({nombre.split("/")[0] for nombre in imagenes}) == 1, imagenes
     assert set(ENLACE_IMAGEN.findall(texto)) == imagenes
     return texto, imagenes
+
+
+def _sin_carpeta(rutas: Iterable[str]) -> list[str]:
+    """Los nombres de las imágenes sin su carpeta (`imagenes-<id>/`, al azar), en el mismo
+    orden."""
+    return [ruta.split("/", 1)[1] for ruta in rutas]
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -280,7 +288,7 @@ def test_rutas_y_marcado_en_el_pdf_no_cambian_el_zip(tmp_path: Path) -> None:
 
     assert resultado.nombre_sugerido == "documento.zip"
     texto, imagenes = _comprobar_zip(resultado.ruta)
-    assert imagenes == {"imagenes/imagen-001.png"}
+    assert _sin_carpeta(imagenes) == ["imagen-001.png"]
     assert CONTENIDO in texto
     assert NOMBRE not in texto
     assert "fuera.png" not in texto
@@ -310,8 +318,8 @@ def test_una_imagen_repetida_tras_el_tope_sigue_enlazada(
     resultado = _convertir(tmp_path, _con_imagenes([1, 2, 1]))
     assert resultado.aviso == "imagenes-omitidas"
     texto, imagenes = _comprobar_zip(resultado.ruta)
-    assert imagenes == {"imagenes/imagen-001.png"}
-    assert ENLACE_IMAGEN.findall(texto) == ["imagenes/imagen-001.png"] * 2
+    assert _sin_carpeta(imagenes) == ["imagen-001.png"]
+    assert ENLACE_IMAGEN.findall(texto) == list(imagenes) * 2
 
 
 def test_si_todas_las_imagenes_pasan_del_tope_sale_un_md_con_aviso(
@@ -602,11 +610,10 @@ def test_por_la_api_no_registra_nada_del_pdf_y_borra_la_carpeta_al_descargar(
         assert prohibido not in registros
     assert "herramienta=pdf-a-markdown" in registros
     with zipfile.ZipFile(io.BytesIO(descarga.content)) as archivo:
-        assert set(archivo.namelist()) == {
-            "documento.md",
-            "imagenes/imagen-001.png",
-            "imagenes/imagen-002.png",
-        }
+        nombres = set(archivo.namelist()) - {"documento.md"}
+        assert "documento.md" in archivo.namelist()
+    assert sorted(_sin_carpeta(nombres)) == ["imagen-001.png", "imagen-002.png"]
+    assert all(ENTRADA_ZIP.fullmatch(nombre) for nombre in nombres)
 
 
 def test_por_la_api_un_error_de_la_herramienta_borra_la_carpeta(

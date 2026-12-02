@@ -2,7 +2,14 @@
 
 Solo modo Rápido, con PyMuPDF4LLM en el servidor (`rapido.py`). Devuelve `documento.md` o,
 si el PDF tiene imágenes que merezca extraer, `documento.zip` con `documento.md` y la carpeta
-`imagenes/`, enlazadas con Markdown estándar y rutas relativas.
+`imagenes-<id>/` (`<id>`, seis caracteres al azar nuevos en cada conversión), enlazadas con
+rutas relativas.
+
+Opciones:
+- `enlaces`: `estandar` (`![](imagenes-<id>/imagen-001.png)`, que entiende cualquier editor) u
+  `obsidian` (`![[imagenes-<id>/imagen-001.png]]`).
+- `imagenes`: `incluir` (lo de arriba) u `omitir`: no se extrae ninguna imagen y el resultado es
+  siempre `documento.md`, sin el aviso `imagenes-omitidas` (lo ha pedido el usuario).
 
 Este módulo lo importan el registro y el proceso de la API: no carga PyMuPDF, PyMuPDF4LLM ni
 onnxruntime. Los carga `rapido.convertir`, dentro de `ejecutar`, en el proceso del trabajo y
@@ -15,12 +22,14 @@ from pydantic import BaseModel, ConfigDict
 
 from navaja_api.herramientas.contrato import Entrada, Ficha, Limites, Resultado
 from navaja_api.herramientas.pdf_a_markdown import rapido
+from navaja_api.herramientas.pdf_a_markdown.rapido import Enlaces, Imagenes
 
 
 class Opciones(BaseModel):
-    """Sin opciones todavía (la tarea 13 añade el tipo de enlace y «solo .md»)."""
-
     model_config = ConfigDict(frozen=True, extra="forbid")
+
+    enlaces: Enlaces = "estandar"
+    imagenes: Imagenes = "incluir"
 
 
 class PdfAMarkdown:
@@ -42,5 +51,9 @@ class PdfAMarkdown:
         self, archivos: list[Path], carpeta_trabajo: Path, opciones: Opciones
     ) -> Resultado:
         return rapido.convertir(
-            archivos[0], carpeta_trabajo, paginas_maximas=self.ficha.limites.paginas_maximas
+            archivos[0],
+            carpeta_trabajo,
+            paginas_maximas=self.ficha.limites.paginas_maximas,
+            enlaces=opciones.enlaces,
+            con_imagenes=opciones.imagenes == "incluir",
         )

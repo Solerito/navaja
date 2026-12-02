@@ -60,6 +60,14 @@ export interface PropiedadesOpciones<Opciones> {
   onCambio(valor: Opciones): void;
 }
 
+/**
+ * Lo que recibe la vista del resultado de una herramienta. El `Blob` es el
+ * mismo que se descarga: la vista lo lee, nunca lo vuelve a pedir.
+ */
+export interface PropiedadesVistaResultado {
+  readonly resultado: Resultado;
+}
+
 /** Un archivo elegido en la interfaz, en el orden en que se procesará. */
 export interface ArchivoElegido {
   /** Clave estable para React: dos archivos pueden llamarse igual. */
@@ -92,6 +100,13 @@ export interface HerramientaNavegador<Opciones = unknown> {
    * de por defecto. Como método, para que el registro admita cualquier `Opciones`.
    */
   Opciones?(propiedades: PropiedadesOpciones<Opciones>): ReactNode;
+  /**
+   * Componente que enseña el resultado debajo de la descarga (por ejemplo, una
+   * vista previa). Se carga con `lazy()` desde un módulo con "use client", como
+   * `listaArchivos`, para que ni él ni sus dependencias vayan a las demás
+   * páginas. Sin él, solo se ofrece la descarga.
+   */
+  readonly VistaResultado?: ComponentType<PropiedadesVistaResultado>;
   ejecutar(
     archivos: readonly File[],
     opciones: Opciones,
@@ -112,6 +127,13 @@ export interface HerramientaServidor<Opciones = unknown> {
    * de por defecto. Como método, para que el registro admita cualquier `Opciones`.
    */
   Opciones?(propiedades: PropiedadesOpciones<Opciones>): ReactNode;
+  /**
+   * Componente que enseña el resultado debajo de la descarga (por ejemplo, una
+   * vista previa). Se carga con `lazy()` desde un módulo con "use client", como
+   * `listaArchivos`, para que ni él ni sus dependencias vayan a las demás
+   * páginas. Sin él, solo se ofrece la descarga.
+   */
+  readonly VistaResultado?: ComponentType<PropiedadesVistaResultado>;
 }
 
 export type Herramienta<Opciones = unknown> =

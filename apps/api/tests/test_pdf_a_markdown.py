@@ -29,6 +29,7 @@ import pikepdf
 import pymupdf
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from navaja_api.config import Config
 from navaja_api.herramientas import plazo
@@ -44,6 +45,10 @@ NOMBRE = "informe-reservado-ñ-5521"
 CONTENIDO = "Zarzaparrilla"
 FIRMA_PNG = b"\x89PNG\r\n\x1a\n"
 PDF = {"Content-Type": "application/pdf"}
+# La carpeta de las imágenes lleva un id al azar en cada conversión (`imagenes-<id>`). `_zip` la
+# cambia por esta para comparar los nombres y los enlaces.
+CARPETA = "imagenes-xxxxxx"
+CARPETA_IMAGENES = re.compile(r"imagenes-[a-z0-9]{6}")
 
 HTML_ESTRUCTURA = f"""
 <h1>Informe anual</h1>
@@ -121,9 +126,11 @@ def _escribir(carpeta: Path, datos: bytes, nombre: str = "entrada.pdf") -> Path:
     return ruta
 
 
-def _convertir(carpeta: Path, datos: bytes, nombre: str = "entrada.pdf") -> Resultado:
+def _convertir(
+    carpeta: Path, datos: bytes, nombre: str = "entrada.pdf", opciones: Opciones | None = None
+) -> Resultado:
     entrada = _escribir(carpeta, datos, nombre)
-    return ejecutar_herramienta(pdf_a_markdown, [entrada], carpeta, Opciones())
+    return ejecutar_herramienta(pdf_a_markdown, [entrada], carpeta, opciones or Opciones())
 
 
 def _error(carpeta: Path, datos: bytes, nombre: str = "entrada.pdf") -> ErrorHerramienta:
@@ -136,9 +143,34 @@ def _archivos(carpeta: Path) -> set[str]:
     return {ruta.relative_to(carpeta).as_posix() for ruta in carpeta.rglob("*") if ruta.is_file()}
 
 
-def _zip(ruta: Path) -> dict[str, bytes]:
+def _carpeta_del_zip(ruta: Path) -> str | None:
+    """La carpeta de las imágenes del `.zip` (una sola, `imagenes-<id>`), o `None` si no hay."""
     with zipfile.ZipFile(ruta) as archivo:
-        return {nombre: archivo.read(nombre) for nombre in archivo.namelist()}
+        carpetas = {nombre.split("/")[0] for nombre in archivo.namelist() if "/" in nombre}
+    assert len(carpetas) <= 1, carpetas
+    if not carpetas:
+        return None
+    carpeta = carpetas.pop()
+    assert CARPETA_IMAGENES.fullmatch(carpeta), carpeta
+    return carpeta
+
+
+def _zip(ruta: Path) -> dict[str, bytes]:
+    """El contenido del `.zip`, con la carpeta de las imágenes cambiada por `CARPETA` en los
+    nombres y en el `.md`."""
+    carpeta = _carpeta_del_zip(ruta)
+    with zipfile.ZipFile(ruta) as archivo:
+        contenido = {nombre: archivo.read(nombre) for nombre in archivo.namelist()}
+    if carpeta is None:
+        return contenido
+    return {
+        nombre.replace(f"{carpeta}/", f"{CARPETA}/"): (
+            datos.replace(f"{carpeta}/".encode(), f"{CARPETA}/".encode())
+            if nombre == "documento.md"
+            else datos
+        )
+        for nombre, datos in contenido.items()
+    }
 
 
 def _sin_rastro(error: ErrorHerramienta, *textos: str) -> None:
@@ -185,12 +217,37 @@ def test_declara_su_propio_tiempo_maximo_de_240_s() -> None:
     assert HERRAMIENTAS["comprimir"].ficha.limites.tiempo_maximo_s is None
 
 
-def test_sin_opciones_todavia(tmp_path: Path) -> None:
-    assert Opciones().model_dump() == {}
+def test_las_opciones_por_defecto() -> None:
+    assert Opciones().model_dump() == {"enlaces": "estandar", "imagenes": "incluir"}
+
+
+@pytest.mark.parametrize(
+    "opciones",
+    [
+        {"modo": "preciso"},
+        {"enlaces": "wiki"},
+        {"enlaces": "Obsidian"},
+        {"enlaces": None},
+        {"enlaces": 1},
+        {"imagenes": "no"},
+        {"imagenes": False},
+        {"enlaces": "obsidian", "imagenes": "omitir", "extra": 1},
+    ],
+)
+def test_opciones_raras_dan_opciones_no_validas(
+    tmp_path: Path, opciones: dict[str, object]
+) -> None:
     entrada = _escribir(tmp_path, pdf_solo_texto())
     with pytest.raises(ErrorHerramienta) as error:
-        ejecutar_herramienta(pdf_a_markdown, [entrada], tmp_path, {"modo": "preciso"})
+        ejecutar_herramienta(pdf_a_markdown, [entrada], tmp_path, opciones)
     assert error.value.codigo == "opciones-no-validas"
+    assert _archivos(tmp_path) == {"entrada.pdf"}
+
+
+def test_las_opciones_son_inmutables() -> None:
+    opciones = Opciones(enlaces="obsidian")
+    with pytest.raises(ValidationError):
+        opciones.enlaces = "estandar"  # type: ignore[misc]
 
 
 def test_el_registro_y_la_api_no_cargan_el_motor() -> None:
@@ -264,9 +321,9 @@ def test_una_foto_se_guarda_en_jpeg_y_un_grafico_en_png() -> None:
 
 
 def test_la_extension_de_la_imagen_sale_de_su_formato(tmp_path: Path) -> None:
-    imagenes = rapido._Imagenes(tmp_path / "parcial.zip")
-    assert imagenes.anadir(rapido._FIRMA_JPEG + b" jpeg") == "imagenes/imagen-001.jpg"
-    assert imagenes.anadir(FIRMA_PNG + b" png") == "imagenes/imagen-002.png"
+    imagenes = rapido._Imagenes(tmp_path / "parcial.zip", CARPETA)
+    assert imagenes.anadir(rapido._FIRMA_JPEG + b" jpeg") == "imagenes-xxxxxx/imagen-001.jpg"
+    assert imagenes.anadir(FIRMA_PNG + b" png") == "imagenes-xxxxxx/imagen-002.png"
     imagenes.cerrar()
 
 
@@ -277,9 +334,9 @@ def test_con_una_foto_el_zip_lleva_un_jpeg_enlazado(tmp_path: Path) -> None:
     resultado = _convertir(tmp_path, documento.tobytes())
 
     contenido = _zip(resultado.ruta)
-    assert set(contenido) == {"documento.md", "imagenes/imagen-001.jpg"}
-    assert contenido["imagenes/imagen-001.jpg"].startswith(rapido._FIRMA_JPEG)
-    assert "![](imagenes/imagen-001.jpg)" in contenido["documento.md"].decode("utf-8")
+    assert set(contenido) == {"documento.md", "imagenes-xxxxxx/imagen-001.jpg"}
+    assert contenido["imagenes-xxxxxx/imagen-001.jpg"].startswith(rapido._FIRMA_JPEG)
+    assert "![](imagenes-xxxxxx/imagen-001.jpg)" in contenido["documento.md"].decode("utf-8")
 
 
 def test_con_imagen_devuelve_un_zip_con_el_md_y_la_imagen(tmp_path: Path) -> None:
@@ -290,22 +347,23 @@ def test_con_imagen_devuelve_un_zip_con_el_md_y_la_imagen(tmp_path: Path) -> Non
     assert resultado.aviso is None
     assert _archivos(tmp_path) == {"entrada.pdf", "documento.zip"}
     contenido = _zip(resultado.ruta)
-    assert set(contenido) == {"documento.md", "imagenes/imagen-001.png"}
+    assert set(contenido) == {"documento.md", "imagenes-xxxxxx/imagen-001.png"}
     texto = contenido["documento.md"].decode("utf-8")
-    assert "![](imagenes/imagen-001.png)" in texto
+    assert "![](imagenes-xxxxxx/imagen-001.png)" in texto
     assert CONTENIDO in texto
-    ancho, alto = _tamano_png(contenido["imagenes/imagen-001.png"])
+    ancho, alto = _tamano_png(contenido["imagenes-xxxxxx/imagen-001.png"])
     # 300 × 225 puntos a 150 ppp.
     assert (ancho, alto) == pytest.approx((625, 469), abs=2)
 
 
 def test_el_zip_lleva_fecha_fija_y_nombres_propios(tmp_path: Path) -> None:
     resultado = _convertir(tmp_path, pdf_con_imagenes(2), nombre=f"{NOMBRE}.pdf")
+    carpeta = _carpeta_del_zip(resultado.ruta)
     with zipfile.ZipFile(resultado.ruta) as archivo:
         entradas = archivo.infolist()
-    assert [e.filename for e in entradas] == [
-        "imagenes/imagen-001.png",
-        "imagenes/imagen-002.png",
+    assert [e.filename.replace(f"{carpeta}/", f"{CARPETA}/") for e in entradas] == [
+        "imagenes-xxxxxx/imagen-001.png",
+        "imagenes-xxxxxx/imagen-002.png",
         "documento.md",
     ]
     assert all(e.date_time == (1980, 1, 1, 0, 0, 0) for e in entradas)
@@ -315,8 +373,10 @@ def test_el_zip_lleva_fecha_fija_y_nombres_propios(tmp_path: Path) -> None:
 def test_una_imagen_repetida_se_guarda_una_vez(tmp_path: Path) -> None:
     resultado = _convertir(tmp_path, pdf_con_imagenes(3, distintas=False))
     contenido = _zip(resultado.ruta)
-    assert set(contenido) == {"documento.md", "imagenes/imagen-001.png"}
-    assert contenido["documento.md"].decode("utf-8").count("![](imagenes/imagen-001.png)") == 3
+    assert set(contenido) == {"documento.md", "imagenes-xxxxxx/imagen-001.png"}
+    assert (
+        contenido["documento.md"].decode("utf-8").count("![](imagenes-xxxxxx/imagen-001.png)") == 3
+    )
 
 
 def test_una_imagen_diminuta_no_se_extrae(tmp_path: Path) -> None:
@@ -349,6 +409,122 @@ def test_no_escribe_nada_en_la_salida(tmp_path: Path, capfd: pytest.CaptureFixtu
     assert (salida, errores) == ("", "")
 
 
+# --- Opciones: enlaces de Obsidian, omitir las imágenes y la carpeta al azar ----------------------
+
+
+def test_con_enlaces_de_obsidian_la_imagen_sale_como_enlace_de_obsidian(tmp_path: Path) -> None:
+    resultado = _convertir(tmp_path, pdf_con_imagenes(2), opciones=Opciones(enlaces="obsidian"))
+    contenido = _zip(resultado.ruta)
+    assert set(contenido) == {
+        "documento.md",
+        f"{CARPETA}/imagen-001.png",
+        f"{CARPETA}/imagen-002.png",
+    }
+    lineas = contenido["documento.md"].decode("utf-8").splitlines()
+    assert f"![[{CARPETA}/imagen-001.png]]" in lineas
+    assert f"![[{CARPETA}/imagen-002.png]]" in lineas
+    assert not any(linea.startswith("![](") for linea in lineas)
+
+
+def test_la_limpieza_con_enlaces_de_obsidian_solo_activa_los_propios() -> None:
+    """Solo la línea de imagen que escribe PyMuPDF4LLM con una ruta propia sale como `![[...]]`;
+    un `![[...]]` del texto del PDF, aunque apunte a la misma ruta, sale escapado."""
+    ruta = "imagenes-abc123/imagen-001.png"
+    texto = rapido._limpiar_markdown(
+        f"![]({ruta})\n![[{ruta}]]\n![](imagenes-abc123/imagen-002.png)\nVer ![[nota]] aquí",
+        {ruta},
+        "obsidian",
+    ).decode("utf-8")
+    assert texto.splitlines() == [
+        f"![[{ruta}]]",
+        f"!\\[\\[{ruta}]]",
+        "!\\[](imagenes-abc123/imagen-002.png)",
+        "Ver !\\[\\[nota]] aquí",
+    ]
+
+
+def test_un_enlace_de_obsidian_escrito_en_el_pdf_sale_escapado(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Con el id fijo, el PDF lleva exactamente la línea que escribe la herramienta.
+    monkeypatch.setattr(rapido, "_nuevo_id", lambda: CARPETA.removeprefix("imagenes-"))
+    documento = pymupdf.open()
+    hoja = documento.new_page()
+    hoja.insert_htmlbox(pymupdf.Rect(50, 50, 545, 120), f"<h1>Obsidian</h1><p>{CONTENIDO}</p>")
+    hoja.insert_text((60, 200), "![[secreto.png]]", fontsize=11)
+    hoja.insert_text((60, 220), f"![[{CARPETA}/imagen-001.png]]", fontsize=11)
+    hoja.insert_image(pymupdf.Rect(100, 500, 400, 725), pixmap=_pixmap())
+    resultado = _convertir(tmp_path, documento.tobytes(), opciones=Opciones(enlaces="obsidian"))
+    assert _carpeta_del_zip(resultado.ruta) == CARPETA
+    texto = _zip(resultado.ruta)["documento.md"].decode("utf-8")
+    assert "\\[\\[secreto.png]]" in texto
+    assert "![[secreto.png]]" not in texto
+    # La misma línea que escribe la herramienta, venida del PDF, sale escapada.
+    assert f"!\\[\\[{CARPETA}/imagen-001.png]]" in texto
+    # Solo la línea que escribe la herramienta queda activa.
+    assert texto.count("![[") == 1
+    assert f"![[{CARPETA}/imagen-001.png]]" in texto.splitlines()
+    _sin_marcado_activo(texto, frozenset({f"![[{CARPETA}/imagen-001.png]]"}))
+
+
+@pytest.mark.parametrize("enlaces", ["estandar", "obsidian"])
+def test_omitir_las_imagenes_da_un_md_sin_imagenes_ni_aviso(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enlaces: str
+) -> None:
+    llamadas = _contar_pintadas(monkeypatch)
+    resultado = _convertir(
+        tmp_path,
+        pdf_con_imagenes(2),
+        opciones=Opciones.model_validate({"enlaces": enlaces, "imagenes": "omitir"}),
+    )
+    assert (resultado.nombre_sugerido, resultado.tipo_mime) == ("documento.md", "text/markdown")
+    assert resultado.aviso is None
+    assert llamadas == []
+    assert _archivos(tmp_path) == {"entrada.pdf", "documento.md"}
+    texto = resultado.ruta.read_text(encoding="utf-8")
+    assert CONTENIDO in texto
+    assert "![" not in texto
+    assert "imagenes-" not in texto
+
+
+def test_omitir_las_imagenes_tampoco_avisa_con_el_tope_lleno(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rapido, "MAXIMO_IMAGENES", 0)
+    resultado = _convertir(tmp_path, pdf_con_imagenes(), opciones=Opciones(imagenes="omitir"))
+    assert (resultado.nombre_sugerido, resultado.aviso) == ("documento.md", None)
+
+
+def test_la_carpeta_de_imagenes_lleva_un_id_al_azar() -> None:
+    carpetas = {rapido.carpeta_de_imagenes() for _ in range(50)}
+    assert all(CARPETA_IMAGENES.fullmatch(carpeta) for carpeta in carpetas)
+    assert len(carpetas) == 50
+
+
+def test_dos_conversiones_del_mismo_pdf_usan_carpetas_distintas(tmp_path: Path) -> None:
+    datos = pdf_con_imagenes()
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    primera = _carpeta_del_zip(_convertir(tmp_path / "a", datos).ruta)
+    segunda = _carpeta_del_zip(_convertir(tmp_path / "b", datos).ruta)
+    assert primera is not None and segunda is not None
+    assert primera != segunda
+    with zipfile.ZipFile(tmp_path / "b" / "documento.zip") as archivo:
+        assert f"![]({segunda}/imagen-001.png)" in archivo.read("documento.md").decode("utf-8")
+
+
+def test_el_id_de_la_carpeta_sale_de_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    elegidos: list[str] = []
+
+    def elegir(alfabeto: str) -> str:
+        elegidos.append(alfabeto)
+        return "q"
+
+    monkeypatch.setattr(rapido.secrets, "choice", elegir)
+    assert rapido.carpeta_de_imagenes() == "imagenes-qqqqqq"
+    assert elegidos == ["abcdefghijklmnopqrstuvwxyz0123456789"] * 6
+
+
 # --- Topes ---------------------------------------------------------------------------------------
 
 
@@ -359,7 +535,7 @@ def test_tope_de_imagenes_deja_fuera_las_demas_y_avisa(
     resultado = _convertir(tmp_path, pdf_con_imagenes(2))
     assert resultado.aviso == "imagenes-omitidas"
     contenido = _zip(resultado.ruta)
-    assert set(contenido) == {"documento.md", "imagenes/imagen-001.png"}
+    assert set(contenido) == {"documento.md", "imagenes-xxxxxx/imagen-001.png"}
     assert contenido["documento.md"].decode("utf-8").count("![](") == 1
 
 
@@ -376,7 +552,7 @@ def test_una_imagen_grande_se_pinta_a_menos_resolucion(
 ) -> None:
     monkeypatch.setattr(rapido, "MAXIMO_PIXELES_IMAGEN", 40_000)
     resultado = _convertir(tmp_path, pdf_con_imagenes())
-    ancho, alto = _tamano_png(_zip(resultado.ruta)["imagenes/imagen-001.png"])
+    ancho, alto = _tamano_png(_zip(resultado.ruta)["imagenes-xxxxxx/imagen-001.png"])
     assert ancho * alto <= 40_000 * 1.02
     assert ancho > alto > 100
 
@@ -543,7 +719,7 @@ def test_un_pdf_que_mupdf_repara_a_cero_paginas(tmp_path: Path, pdfs: Any) -> No
 # --- De punta a punta ----------------------------------------------------------------------------
 
 
-def _por_la_cola(carpeta: Path, datos: bytes) -> Trabajo:
+def _por_la_cola(carpeta: Path, datos: bytes, opciones: dict[str, object] | None = None) -> Trabajo:
     """Un trabajo por la cola de verdad, en su proceso aislado (en Linux, con Landlock, seccomp
     y el límite de memoria por defecto)."""
     carpeta.mkdir()
@@ -552,7 +728,7 @@ def _por_la_cola(carpeta: Path, datos: bytes) -> Trabajo:
         id="t1",
         carpeta=carpeta,
         funcion=ejecutar_trabajo,
-        argumentos=("pdf-a-markdown", (str(entrada),), str(carpeta), {}),
+        argumentos=("pdf-a-markdown", (str(entrada),), str(carpeta), opciones or {}),
         creado=time.monotonic(),
         # Como lo pone el gestor: el de la ficha, que manda sobre el de la cola.
         tiempo_maximo_s=pdf_a_markdown.ficha.limites.tiempo_maximo_s,
@@ -588,12 +764,31 @@ def test_por_la_cola_con_imagenes_da_un_zip(tmp_path: Path) -> None:
     contenido = _zip(trabajo.resultado.ruta)
     assert set(contenido) == {
         "documento.md",
-        "imagenes/imagen-001.png",
-        "imagenes/imagen-002.png",
+        "imagenes-xxxxxx/imagen-001.png",
+        "imagenes-xxxxxx/imagen-002.png",
     }
     texto = contenido["documento.md"].decode("utf-8")
-    assert "![](imagenes/imagen-002.png)" in texto
+    assert "![](imagenes-xxxxxx/imagen-002.png)" in texto
     assert CONTENIDO in texto
+
+
+def test_por_la_cola_con_enlaces_de_obsidian(tmp_path: Path) -> None:
+    """La carpeta al azar (`secrets`, que en Linux usa `getrandom`) también se elige dentro del
+    proceso aislado, con el filtro de seccomp puesto."""
+    trabajo = _por_la_cola(tmp_path / "trabajo", pdf_con_imagenes(), {"enlaces": "obsidian"})
+    assert trabajo.estado == "terminado", trabajo.codigo
+    assert isinstance(trabajo.resultado, Resultado)
+    contenido = _zip(trabajo.resultado.ruta)
+    assert set(contenido) == {"documento.md", f"{CARPETA}/imagen-001.png"}
+    assert f"![[{CARPETA}/imagen-001.png]]" in contenido["documento.md"].decode("utf-8")
+
+
+def test_por_la_cola_omitir_las_imagenes_da_un_md(tmp_path: Path) -> None:
+    trabajo = _por_la_cola(tmp_path / "trabajo", pdf_con_imagenes(), {"imagenes": "omitir"})
+    assert trabajo.estado == "terminado", trabajo.codigo
+    assert isinstance(trabajo.resultado, Resultado)
+    assert (trabajo.resultado.nombre_sugerido, trabajo.resultado.aviso) == ("documento.md", None)
+    assert _archivos(tmp_path / "trabajo") == {"entrada.pdf", "documento.md"}
 
 
 def test_por_la_cola_una_foto_sale_en_jpeg(tmp_path: Path) -> None:
@@ -606,8 +801,8 @@ def test_por_la_cola_una_foto_sale_en_jpeg(tmp_path: Path) -> None:
     assert isinstance(trabajo.resultado, Resultado)
     assert _archivos(tmp_path / "trabajo") == {"entrada.pdf", "documento.zip"}
     contenido = _zip(trabajo.resultado.ruta)
-    assert set(contenido) == {"documento.md", "imagenes/imagen-001.jpg"}
-    assert "![](imagenes/imagen-001.jpg)" in contenido["documento.md"].decode("utf-8")
+    assert set(contenido) == {"documento.md", "imagenes-xxxxxx/imagen-001.jpg"}
+    assert "![](imagenes-xxxxxx/imagen-001.jpg)" in contenido["documento.md"].decode("utf-8")
 
 
 def test_por_la_cola_sin_imagenes_da_un_md(tmp_path: Path) -> None:
@@ -759,7 +954,7 @@ PELIGROSAS = [
     "\\[x](javascript:alert(1))",
     "[x][r]",
     "[r]: javascript:alert(1)",
-    "![](imagenes/imagen-001.png)",
+    "![](imagenes-xxxxxx/imagen-001.png)",
 ]
 
 
@@ -800,9 +995,9 @@ def test_la_limpieza_respeta_el_markdown_que_genera_pymupdf4llm() -> None:
         f"|Mes|Nota{barra}extra|\n|---|---|\n|Enero|uno<br>dos|\n\n"
         "x<sup>2</sup> <u>sub</u> <mark>marca</mark>\n\n> Nota al pie\n\n"
         "<!-- Start of picture text -->\nuna<br>texto<br><!-- End of picture text -->\n\n"
-        "![](imagenes/imagen-001.png)\n"
+        "![](imagenes-xxxxxx/imagen-001.png)\n"
     )
-    texto = rapido._limpiar_markdown(generado, {"imagenes/imagen-001.png"}).decode("utf-8")
+    texto = rapido._limpiar_markdown(generado, {"imagenes-xxxxxx/imagen-001.png"}).decode("utf-8")
     for esperado in (
         "# **Título**",
         "## Sección",
@@ -814,12 +1009,12 @@ def test_la_limpieza_respeta_el_markdown_que_genera_pymupdf4llm() -> None:
         "x<sup>2</sup> <u>sub</u> <mark>marca</mark>",
         "> Nota al pie",
         "una<br>texto",
-        "![](imagenes/imagen-001.png)",
+        "![](imagenes-xxxxxx/imagen-001.png)",
     ):
         assert esperado in texto.splitlines(), (esperado, texto)
     assert "<!--" not in texto
     assert "picture text" not in texto
-    _sin_marcado_activo(texto, frozenset({"![](imagenes/imagen-001.png)"}))
+    _sin_marcado_activo(texto, frozenset({"![](imagenes-xxxxxx/imagen-001.png)"}))
 
 
 @pytest.mark.parametrize(
@@ -935,12 +1130,20 @@ def _sin_marcado_activo_fuera_de_codigo(texto: str) -> None:
 
 def test_una_linea_de_imagen_que_no_es_nuestra_se_neutraliza() -> None:
     texto = rapido._limpiar_markdown(
-        "![](imagenes/imagen-001.png)\n![](imagenes/imagen-002.png)", {"imagenes/imagen-001.png"}
+        "![](imagenes-xxxxxx/imagen-001.png)\n![](imagenes-xxxxxx/imagen-002.png)",
+        {"imagenes-xxxxxx/imagen-001.png"},
     ).decode("utf-8")
-    assert texto.splitlines() == ["![](imagenes/imagen-001.png)", "!\\[](imagenes/imagen-002.png)"]
+    assert texto.splitlines() == [
+        "![](imagenes-xxxxxx/imagen-001.png)",
+        "!\\[](imagenes-xxxxxx/imagen-002.png)",
+    ]
 
 
-def test_el_marcado_del_pdf_sale_neutralizado(tmp_path: Path) -> None:
+def test_el_marcado_del_pdf_sale_neutralizado(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Con el id fijo, `PELIGROSAS` lleva exactamente la línea de imagen que escribe la herramienta.
+    monkeypatch.setattr(rapido, "_nuevo_id", lambda: CARPETA.removeprefix("imagenes-"))
     documento = pymupdf.open()
     hoja = documento.new_page()
     hoja.insert_htmlbox(pymupdf.Rect(50, 50, 545, 120), f"<h1>Marcado</h1><p>{CONTENIDO}</p>")
@@ -954,12 +1157,15 @@ def test_el_marcado_del_pdf_sale_neutralizado(tmp_path: Path) -> None:
     texto = contenido["documento.md"].decode("utf-8")
     assert CONTENIDO in texto
     assert "&lt;script>" in texto
-    propia = "![](imagenes/imagen-001.png)"
+    propia = f"![]({CARPETA}/imagen-001.png)"
+    assert propia in PELIGROSAS
+    assert _carpeta_del_zip(resultado.ruta) == CARPETA
     _sin_marcado_activo(texto, frozenset({propia}))
     # La línea igual a la nuestra que viene del texto del PDF también sale escapada: solo queda
     # activo el enlace que escribe la herramienta.
     assert texto.splitlines().count(propia) == 1
-    assert set(contenido) == {"documento.md", "imagenes/imagen-001.png"}
+    assert f"!\\[]({CARPETA}/imagen-001.png)" in texto
+    assert set(contenido) == {"documento.md", "imagenes-xxxxxx/imagen-001.png"}
 
 
 def test_el_texto_que_no_es_utf8_valido_no_tumba_la_limpieza() -> None:
@@ -1000,7 +1206,7 @@ def test_con_el_tope_lleno_solo_se_pinta_lo_que_parece_repetido(
     resultado = _convertir(tmp_path, pdf_con_imagenes(3, distintas=False))
     assert resultado.aviso is None
     assert len(llamadas) == 3
-    assert _zip(resultado.ruta)["documento.md"].count(b"![](imagenes/imagen-001.png)") == 3
+    assert _zip(resultado.ruta)["documento.md"].count(b"![](imagenes-xxxxxx/imagen-001.png)") == 3
 
 
 # --- Telemetría y carpeta propia de la conversión -------------------------------------------------
