@@ -54,6 +54,7 @@ describe("traducir lo que manda el servidor", () => {
     "pdf-protegido",
     "pdf-danado",
     "sin-paginas",
+    "pdf-escaneado",
     "opciones-no-validas",
     "tiempo-agotado",
     "subida-lenta",
@@ -276,6 +277,26 @@ describe("consultarEstado", () => {
       json({ estado: "terminado", donde: "servidor", aviso: "firma-invalida" }),
     );
     expect(await codigoDe(consultarEstado(ID))).toBe("desconocido");
+  });
+
+  it("acepta el aviso paginas-escaneadas y el error pdf-escaneado", async () => {
+    simularFetch(
+      json({
+        estado: "terminado",
+        donde: "servidor",
+        progreso: null,
+        aviso: "paginas-escaneadas",
+      }),
+    );
+    const estado = await consultarEstado(ID);
+    expect(estado.estado === "terminado" && estado.aviso).toBe(
+      "paginas-escaneadas",
+    );
+    simularFetch(
+      json({ estado: "error", donde: "servidor", codigo: "pdf-escaneado" }),
+    );
+    const error = await consultarEstado(ID);
+    expect(error.estado === "error" && error.codigo).toBe("pdf-escaneado");
   });
 
   it("un código de error desconocido en el estado es «desconocido»", async () => {

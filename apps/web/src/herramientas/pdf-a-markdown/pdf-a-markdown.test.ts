@@ -76,4 +76,16 @@ describe("pdf-a-markdown en la web", () => {
   it("el aviso de imágenes omitidas tiene su texto", () => {
     expect(textos.avisos["imagenes-omitidas"]).toBeTruthy();
   });
+
+  it("los textos de las páginas escaneadas dicen lo que hace el servidor", () => {
+    // Sin OCR: no se lee el texto de las imágenes, y no se promete otro modo.
+    const aviso = textos.avisos["paginas-escaneadas"];
+    expect(aviso).toContain("escaneadas");
+    expect(aviso).toContain("no lee el texto de las imágenes");
+    const error = textos.errores["pdf-escaneado"];
+    expect(error).toContain("escaneado");
+    expect(error).toContain("no lee el texto de las imágenes");
+    expect(error).not.toContain("Preciso");
+    expect(aviso).not.toContain("Preciso");
+  });
 });

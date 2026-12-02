@@ -314,6 +314,7 @@ describe("ejecutarHerramienta", () => {
       "pdf-protegido",
       "pdf-danado",
       "sin-paginas",
+      "pdf-escaneado",
       "sin-memoria",
       "cancelado",
       "desconocido",

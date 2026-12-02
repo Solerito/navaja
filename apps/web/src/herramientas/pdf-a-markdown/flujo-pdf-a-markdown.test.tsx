@@ -37,6 +37,7 @@ function servidorFalso(
   datos: Uint8Array | string,
   tipo: string,
   nombre: string,
+  aviso: string | null = null,
 ) {
   const falso = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") {
@@ -55,11 +56,23 @@ function servidorFalso(
       donde: "servidor",
       progreso: null,
       codigo: null,
-      aviso: null,
+      aviso,
     });
   });
   vi.stubGlobal("fetch", falso);
   return falso;
+}
+
+/** Crea el trabajo y lo da por fallado con ese código. */
+function servidorQueFalla(codigo: string) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? json({ id: ID, estado: "en-cola", donde: "servidor" }, 202)
+        : json({ estado: "error", donde: "servidor", codigo }),
+    ),
+  );
 }
 
 async function subirYProcesar(usuario: ReturnType<typeof userEvent.setup>) {
@@ -127,6 +140,42 @@ describe("página de pdf-a-markdown: opciones", () => {
     expect(
       JSON.parse(new Headers(init?.headers).get("X-Navaja-Opciones") ?? ""),
     ).toEqual({ imagenes: "omitir", enlaces: "obsidian" });
+  });
+});
+
+describe("página de pdf-a-markdown: PDF escaneados", () => {
+  it("si el PDF es un escaneado, dice que el modo Rápido no lee el texto de las imágenes y no ofrece descarga", async () => {
+    const usuario = userEvent.setup();
+    servidorQueFalla("pdf-escaneado");
+    render(<FlujoHerramienta id="pdf-a-markdown" />);
+    await subirYProcesar(usuario);
+    await screen.findByRole("heading", { name: textos.flujo.tituloError });
+    expect(screen.getByRole("alert").textContent).toContain(
+      textos.errores["pdf-escaneado"],
+    );
+    expect(
+      screen.queryByRole("link", { name: textos.flujo.descargar }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: textos.vistaMarkdown.copiar }),
+    ).toBeNull();
+  });
+
+  it("si solo lo son algunas páginas, ofrece el Markdown con el aviso", async () => {
+    const usuario = userEvent.setup();
+    servidorFalso(
+      "# Informe\n",
+      "text/markdown",
+      "documento.md",
+      "paginas-escaneadas",
+    );
+    render(<FlujoHerramienta id="pdf-a-markdown" />);
+    await subirYProcesar(usuario);
+    await screen.findByRole("link", { name: textos.flujo.descargar });
+    expect(screen.getByText(textos.avisos["paginas-escaneadas"])).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: textos.vistaMarkdown.copiar }),
+    ).toBeTruthy();
   });
 });
 

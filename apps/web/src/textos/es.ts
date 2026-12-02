@@ -169,6 +169,8 @@ export const textos = {
       "Un PDF de los que has elegido tenía una firma digital y en el resultado ya no es válida. Si necesitas la firma, usa el original.",
     "imagenes-omitidas":
       "Algunas imágenes del PDF no están en el resultado: eran demasiadas o demasiado grandes, o no se han podido extraer.",
+    "paginas-escaneadas":
+      "Algunas páginas del PDF parecen escaneadas y su texto no se ha podido leer: el modo Rápido no lee el texto de las imágenes. En el resultado faltan esas páginas.",
   } satisfies Record<Aviso, string>,
   /** Unidades de tamaño; reciben la cifra ya formateada en español. */
   tamanos: {
@@ -308,6 +310,8 @@ export const textos = {
     "pdf-danado":
       "Uno de los archivos está dañado o no es un PDF válido. Prueba a abrirlo y guardarlo de nuevo como PDF.",
     "sin-paginas": "Los archivos elegidos no tienen ninguna página.",
+    "pdf-escaneado":
+      "Este PDF parece un escaneado: sus páginas son imágenes y el modo Rápido no lee el texto de las imágenes, así que no hay nada que convertir. No se ha descargado nada.",
     "sin-memoria": `Este dispositivo se ha quedado sin memoria al procesar los archivos. Prueba ${consejos.memoria}`,
     "opciones-no-validas":
       "Las opciones elegidas no son válidas para esta herramienta.",

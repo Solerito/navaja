@@ -4,8 +4,8 @@ PyMuPDF4LLM 2.2 usa por defecto el modelo de maquetación que trae PyMuPDF 2.x e
 `pymupdf.layout` (una red con onnxruntime; el paquete `pymupdf-layout` es solo de transición):
 clasifica cada bloque de la página (título, encabezado de
 sección, lista, tabla, imagen, cabecera y pie de página...) y con eso salen los títulos, las
-listas y las tablas. Aquí se activa a propósito (`use_layout(True)`) y se usa sin OCR: un PDF
-escaneado sale sin texto (el aviso es de la tarea 14).
+listas y las tablas. Aquí se activa a propósito (`use_layout(True)`) y se usa sin OCR: el modo
+Rápido no lee el texto de las imágenes (ver «Páginas escaneadas»).
 
 Todo lo pesado (PyMuPDF, PyMuPDF4LLM, onnxruntime, numpy) se importa en `_cargar_motor`,
 dentro de `convertir`, que solo se llama desde `ejecutar` de la herramienta: en el proceso del
@@ -76,6 +76,24 @@ que no cabe en la memoria del trabajo) se deja fuera y el resultado lleva el avi
 `imagenes-omitidas`. Con `con_imagenes=False` (la opción `omitir`) no se pinta ninguna: el resultado
 es siempre `documento.md`, sin líneas de imagen y sin aviso.
 
+Páginas escaneadas: sin OCR, una página que es una imagen no da texto. Antes del modelo de
+maquetación (que no gasta tiempo en un PDF que no puede leer) se clasifica cada página con lo que
+MuPDF dice de ella (`_clasificar_paginas`):
+
+- con texto: más de `MAXIMO_CARACTERES_ESCANEADA` caracteres que no sean espacio. También si el
+  texto es una capa de OCR invisible (modo de dibujo 3): se lee y se convierte como cualquier otra;
+- escaneada: con ese texto o menos y con imágenes que cubren al menos `FRACCION_ESCANEADA` de la
+  página (cada caja recortada a la página y sin contar dos veces lo que se solapa);
+- otra (en blanco, o con poco texto y sin imágenes grandes): no cuenta para nada.
+
+Si ninguna página tiene texto y alguna es escaneada, el PDF es un escaneado: error
+`pdf-escaneado` y no se escribe nada. Si hay páginas con texto y alguna escaneada, sale el
+Markdown con el aviso `paginas-escaneadas` (su texto no se ha podido leer). El aviso del
+resultado es uno solo: `paginas-escaneadas` gana a `imagenes-omitidas` (que no es lo que más
+debe saber quien lee el resultado), y sale también con la opción `omitir` (no es algo que haya
+pedido el usuario). Una foto a página completa en un documento de texto cuenta como escaneada:
+es indistinguible de un escaneado por su aspecto, y el aviso es solo informativo.
+
 Tiempo: el trabajo para antes de que lo mate el servidor (`MARGEN_TIEMPO_S`), borra lo escrito
 a medias y responde `tiempo-agotado`. En POSIX, con una alarma (`SIGALRM`), que corta también a
 mitad de la conversión; en todas partes, además, se mira el reloj entre imagen e imagen.
@@ -85,6 +103,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import heapq
 import math
 import os
 import re
@@ -151,6 +170,21 @@ MAXIMO_PUNTOS_PAGINA = 25_000_000
 """Área máxima de una página en puntos cuadrados (unos 1,75 m de lado; un A0 tiene 8 millones).
 El modelo de maquetación pinta cada página a 72 ppp: una página mayor no cabría en la memoria
 del trabajo."""
+
+# Páginas escaneadas (ver el principio del módulo).
+MAXIMO_CARACTERES_ESCANEADA = 20
+"""Una página con este texto o menos (sin contar espacios) puede ser un escaneado: un número de
+página o un sello suelto no le dan texto, pero un título o un pie de figura (más de una línea
+corta) sí."""
+FRACCION_ESCANEADA = 0.5
+"""Fracción mínima de la página que tapan las imágenes para que sea un escaneado: un escaneado
+llena la página con márgenes, no siempre hasta el borde, y una figura con su pie no llega a la
+mitad."""
+_MAXIMO_CAJAS_DE_IMAGEN = 16
+"""Cajas de imagen que cuentan al unirlas (las de más área): con miles de imágenes en una página
+la unión exacta sería cuadrática. Al contar solo las mayores, la fracción que sale nunca es mayor
+que la real: no se marca como escaneada por error una página por tener muchas imágenes
+solapadas."""
 
 # Clases del modelo que se guardan como imagen (como hace PyMuPDF4LLM).
 _CLASES_DE_IMAGEN = frozenset({"picture", "formula"})
@@ -494,6 +528,65 @@ def _comprobar_documento(documento: Any, paginas_maximas: int) -> None:
         codigo = "pdf-danado"
     if codigo is not None:
         raise ErrorHerramienta(codigo)
+
+
+def _area_unida(cajas: list[tuple[float, float, float, float]]) -> float:
+    """Área de la unión de las cajas (`x0, y0, x1, y1`, con área positiva), sin contar dos veces
+    lo que se solapa: una cuadrícula con las coordenadas de las cajas. Cuadrática, pero solo se
+    llama con `_MAXIMO_CAJAS_DE_IMAGEN` cajas como mucho."""
+    xs = sorted({x for caja in cajas for x in (caja[0], caja[2])})
+    ys = sorted({y for caja in cajas for y in (caja[1], caja[3])})
+    area = 0.0
+    for x0, x1 in zip(xs, xs[1:], strict=False):
+        for y0, y1 in zip(ys, ys[1:], strict=False):
+            if any(c[0] <= x0 and x1 <= c[2] and c[1] <= y0 and y1 <= c[3] for c in cajas):
+                area += (x1 - x0) * (y1 - y0)
+    return area
+
+
+def _imagenes_tapan_la_pagina(pagina: Any) -> bool:
+    """Si las imágenes de la página cubren al menos `FRACCION_ESCANEADA` de ella.
+
+    `get_image_info` (sin argumentos: solo lee las cabeceras, no descomprime nada) da las cajas
+    en el espacio de la página sin girar, por eso se recorta contra ese (`derotation_matrix`).
+    Las cajas fuera de la página, vacías o con números imposibles (negativos, infinitos, NaN) no
+    cuentan. No se pinta nada."""
+    izquierda, arriba, derecha, abajo = pagina.rect * pagina.derotation_matrix
+    total = (derecha - izquierda) * (abajo - arriba)
+    if not math.isfinite(total) or total <= 0:
+        return False
+    cajas = []
+    for imagen in pagina.get_image_info():
+        x0, y0, x1, y1 = (float(valor) for valor in imagen["bbox"])
+        if not all(math.isfinite(valor) for valor in (x0, y0, x1, y1)):
+            continue
+        x0, y0, x1, y1 = max(x0, izquierda), max(y0, arriba), min(x1, derecha), min(y1, abajo)
+        if x1 > x0 and y1 > y0:
+            cajas.append((x0, y0, x1, y1))
+    cajas = heapq.nlargest(
+        _MAXIMO_CAJAS_DE_IMAGEN, cajas, key=lambda c: (c[2] - c[0]) * (c[3] - c[1])
+    )
+    return bool(cajas) and _area_unida(cajas) >= FRACCION_ESCANEADA * total
+
+
+def _clasificar_paginas(documento: Any, fin: float) -> tuple[int, int]:
+    """Cuántas páginas tienen texto y cuántas son escaneadas (ver el principio del módulo).
+
+    Si algo falla al mirar una página (el mensaje podría llevar trozos del PDF, no se usa), se
+    cuenta como página con texto: no se rechaza un PDF por no haberlo podido mirar."""
+    con_texto = escaneadas = 0
+    for numero in range(documento.page_count):
+        _comprobar_reloj(fin)
+        try:
+            pagina = documento.load_page(numero)
+            caracteres = len("".join(pagina.get_text("text").split()))
+            if caracteres > MAXIMO_CARACTERES_ESCANEADA:
+                con_texto += 1
+            elif _imagenes_tapan_la_pagina(pagina):
+                escaneadas += 1
+        except Exception:
+            con_texto += 1
+    return con_texto, escaneadas
 
 
 def _texto_horizontal(pagina: Any) -> bool:
@@ -894,6 +987,9 @@ def _convertir_y_guardar(
     documento = _abrir(pymupdf, entrada)
     try:
         _comprobar_documento(documento, paginas_maximas)
+        con_texto, escaneadas = _clasificar_paginas(documento, fin)
+        if escaneadas and not con_texto:
+            raise ErrorHerramienta("pdf-escaneado")
         giros = _enderezar_paginas(documento)
         analizado = document_layout.parse_document(
             documento,
@@ -918,7 +1014,12 @@ def _convertir_y_guardar(
     markdown = _limpiar_markdown(texto, imagenes.rutas, enlaces)
     if len(markdown) > MAXIMO_BYTES_MARKDOWN:
         raise ErrorHerramienta("desconocido")
-    aviso: Aviso | None = "imagenes-omitidas" if imagenes.omitidas else None
+    # Un solo aviso: el de las páginas escaneadas gana (ver el principio del módulo).
+    aviso: Aviso | None = None
+    if escaneadas:
+        aviso = "paginas-escaneadas"
+    elif imagenes.omitidas:
+        aviso = "imagenes-omitidas"
     if imagenes.zip is None:
         parcial.write_bytes(markdown)
         destino = carpeta / NOMBRE_MD

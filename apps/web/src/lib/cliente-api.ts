@@ -67,6 +67,7 @@ const CODIGOS_DEL_SERVIDOR = [
   "pdf-protegido",
   "pdf-danado",
   "sin-paginas",
+  "pdf-escaneado",
   "opciones-no-validas",
   "desconocido",
   "tiempo-agotado",
