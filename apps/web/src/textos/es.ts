@@ -237,7 +237,54 @@ export const textos = {
       /** Lo que conviene saber antes de subir; `paginas` es el máximo de la ficha. */
       antesDeSubir: (paginas: number) =>
         `No admite PDF protegidos con contraseña o con restricciones (de impresión, copia o edición) ni de más de ${paginas} páginas. Descargarás un archivo .md o, si se extraen imágenes, un .zip con el .md y una carpeta con las imágenes.`,
+      imagenes: {
+        titulo: "Imágenes",
+        valores: {
+          incluir: {
+            nombre: "Con imágenes",
+            descripcion:
+              "Descargarás un .zip con el .md y una carpeta con las imágenes. Si no se extrae ninguna, solo el .md.",
+          },
+          omitir: {
+            nombre: "Sin imágenes",
+            descripcion: "Descargarás solo el .md, sin imágenes. Tarda menos.",
+          },
+        },
+      },
+      enlaces: {
+        titulo: "Enlaces a las imágenes",
+        /** Por qué está desactivado el grupo cuando se omiten las imágenes. */
+        sinImagenes: "Sin imágenes no hay enlaces que elegir.",
+        valores: {
+          estandar: {
+            nombre: "Markdown estándar",
+            descripcion:
+              "Con la forma ![](carpeta/imagen.png), que funciona en cualquier editor de Markdown.",
+          },
+          obsidian: {
+            nombre: "Obsidian",
+            descripcion:
+              "Con la forma ![[carpeta/imagen.png]], la de los enlaces internos de Obsidian.",
+          },
+        },
+      },
     },
+  },
+  /** Vista previa del Markdown de un resultado y el botón de copiarlo. */
+  vistaMarkdown: {
+    titulo: "Vista previa",
+    preparando: "Preparando la vista previa…",
+    noDisponible:
+      "No se puede mostrar la vista previa de este resultado. La descarga funciona igual.",
+    /** `caracteres` ya viene formateado en español. */
+    recortada: (caracteres: string) =>
+      `La vista previa muestra solo los primeros ${caracteres} caracteres; la descarga lo lleva entero.`,
+    copiar: "Copiar Markdown",
+    copiado: "Markdown copiado.",
+    errorCopiar:
+      "No se ha podido copiar: este navegador no deja usar el portapapeles aquí. Puedes descargar el archivo.",
+    sinImagenesAlCopiar:
+      "Al copiar solo va el texto: las imágenes están en el .zip.",
   },
   errores: {
     "sin-archivos":

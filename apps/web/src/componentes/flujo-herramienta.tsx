@@ -11,6 +11,7 @@ import {
   type Herramienta,
   type IdHerramienta,
   mensajeDeError,
+  type Resultado,
   validarArchivo,
 } from "@/herramientas/contrato";
 import { avisarPorMemoria, leerEquipo } from "@/herramientas/memoria";
@@ -35,6 +36,11 @@ type Estado =
       readonly tamano: number;
       readonly url: string;
       readonly aviso: Aviso | null;
+      /**
+       * El resultado, para la vista de la herramienta (si tiene). Se suelta al
+       * volver a otra fase: el `Blob` deja de estar referenciado.
+       */
+      readonly resultado: Resultado;
     }
   | { readonly fase: "error"; readonly mensaje: string };
 
@@ -74,6 +80,7 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
     ? herramienta.listaArchivos
     : undefined;
   const ControlesOpciones = herramienta.Opciones;
+  const VistaResultado = herramienta.VistaResultado;
 
   const [archivos, setArchivos] = useState<readonly ArchivoElegido[]>([]);
   const [opciones, setOpciones] = useState<unknown>(
@@ -314,6 +321,7 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
         tamano: resultado.datos.size,
         url: URL.createObjectURL(resultado.datos),
         aviso: resultado.aviso ?? null,
+        resultado,
       });
     } catch (error) {
       if (actual.signal.aborted) {
@@ -525,6 +533,12 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
                 {textos.flujo.empezarDeNuevo}
               </button>
             </div>
+            {VistaResultado === undefined ? null : (
+              // Se carga aparte; mientras llega, solo la descarga.
+              <Suspense fallback={null}>
+                <VistaResultado resultado={estado.resultado} />
+              </Suspense>
+            )}
           </section>
         ) : null}
 

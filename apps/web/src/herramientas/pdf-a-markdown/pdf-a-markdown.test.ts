@@ -5,12 +5,14 @@ import { textos } from "@/textos/es";
 import { esDeNavegador } from "../contrato";
 import { obtenerHerramienta } from "../registro";
 import { pdfAMarkdown } from ".";
+import { ENLACES, IMAGENES, opcionesPorDefecto } from "./opciones";
 
 /** La herramienta debe decir lo mismo en la web y en el servidor. */
 const HERRAMIENTA_PY = join(
   import.meta.dirname,
   "../../../../api/src/navaja_api/herramientas/pdf_a_markdown/herramienta.py",
 );
+const RAPIDO_PY = join(HERRAMIENTA_PY, "../rapido.py");
 
 describe("pdf-a-markdown en la web", () => {
   it("está en el registro y se ejecuta en el servidor", () => {
@@ -31,8 +33,28 @@ describe("pdf-a-markdown en la web", () => {
     expect(codigo).toContain(`paginas_maximas=${limites.paginasMaximas}`);
   });
 
-  it("no tiene opciones todavía: manda un objeto vacío", () => {
-    expect(pdfAMarkdown.opcionesPorDefecto).toEqual({});
+  it("las opciones son las del servidor: mismos literales y mismos valores por defecto", () => {
+    const herramienta = readFileSync(HERRAMIENTA_PY, "utf8");
+    const rapido = readFileSync(RAPIDO_PY, "utf8");
+    const literales = (codigo: string, nombre: string) =>
+      new RegExp(`^${nombre} = Literal\\[([^\\]]*)\\]`, "m")
+        .exec(codigo)?.[1]
+        .split(",")
+        .map((valor) => valor.trim().replaceAll('"', ""));
+    expect(literales(herramienta, "Imagenes")).toEqual([...IMAGENES]);
+    expect(literales(rapido, "Enlaces")).toEqual([...ENLACES]);
+    expect(pdfAMarkdown.opcionesPorDefecto).toEqual(opcionesPorDefecto);
+    expect(opcionesPorDefecto).toEqual({
+      imagenes: "incluir",
+      enlaces: "estandar",
+    });
+    expect(herramienta).toContain('enlaces: Enlaces = "estandar"');
+    expect(herramienta).toContain('imagenes: Imagenes = "incluir"');
+  });
+
+  it("tiene opciones y vista previa", () => {
+    expect(pdfAMarkdown.Opciones).toBeDefined();
+    expect(pdfAMarkdown.VistaResultado).toBeDefined();
   });
 
   it("tiene nombre, descripción y texto para antes de subir en es.ts", () => {
