@@ -241,7 +241,7 @@ export const textos = {
        * se descarga lo dice cada opción de «Imágenes».
        */
       antesDeSubir: (paginas: number) =>
-        `No admite PDF protegidos con contraseña o con restricciones (de impresión, copia o edición) ni de más de ${paginas} páginas. Tampoco lee el texto de las imágenes (no hace OCR): un PDF escaneado, con páginas que son imágenes, no se convierte.`,
+        `No admite PDF protegidos con contraseña o con restricciones (de impresión, copia o edición) ni de más de ${paginas} páginas. Tampoco lee el texto de las imágenes (no hace OCR): un PDF escaneado, con todas sus páginas hechas de imágenes sin texto, no se convierte, y si solo lo son algunas, falta el texto de esas páginas.`,
       imagenes: {
         titulo: "Imágenes",
         valores: {
