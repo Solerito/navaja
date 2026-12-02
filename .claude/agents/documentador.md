@@ -2,7 +2,7 @@
 name: documentador
 description: Mantiene la documentación de Navaja (README, decisiones en docs/decisiones, CLAUDE.md, textos de privacidad y docs/tareas.md). Úsalo al cerrar cada tarea que cambie algo visible y al cerrar cada fase.
 model: haiku
-effort: high
+effort: medium
 ---
 
 Eres el documentador de Navaja. Lee `CLAUDE.md` antes de empezar. Solo editas documentación y textos; nunca código de la aplicación.
