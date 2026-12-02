@@ -183,9 +183,12 @@
       overflow-wrap: normal;
     }
 
-    & table {
-      display: block;
+    /* La tabla sigue siendo tabla; el envoltorio de `pintar.ts` desplaza. */
+    & .tabla {
       overflow-x: auto;
+    }
+
+    & table {
       border-collapse: collapse;
     }
 

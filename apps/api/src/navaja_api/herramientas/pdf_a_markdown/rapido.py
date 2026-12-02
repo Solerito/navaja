@@ -118,8 +118,12 @@ CARPETA_MOTOR = ".motor"
 """`HOME`, carpetas XDG y directorio actual de la conversión, dentro de la del trabajo. Se borra
 al terminar, con lo que hayan escrito las bibliotecas."""
 
+# Opciones de la herramienta (`herramienta.Opciones`), aquí para que las use la conversión sin
+# importar `herramienta.py`, que importa este módulo.
 Enlaces = Literal["estandar", "obsidian"]
 """Cómo se escriben los enlaces a las imágenes: `![](ruta)` o `![[ruta]]`."""
+Imagenes = Literal["incluir", "omitir"]
+"""Si se extraen las imágenes (`.zip`) o solo se escribe el `.md`."""
 
 # El trabajo para este margen antes de que se acabe su tiempo (o a la mitad, si queda poco),
 # para borrar lo escrito y responder `tiempo-agotado` él mismo.

@@ -69,6 +69,17 @@
 		}
 
 		handle {
+			# CSP parcial de la web: imágenes solo propias o `blob:` (miniaturas
+			# de unir y vista previa de PDF a Markdown, nunca `data:` ni de otro
+			# dominio), peticiones solo al mismo origen y nada de medios, objetos,
+			# marcos, `<base>` ni formularios hacia fuera. Sin `default-src`,
+			# `script-src` ni `style-src`: Next pone scripts en línea y el resto de
+			# la CSP es de la tarea 18. `defer`: también va en la página de error
+			# que sustituye a los 5xx de la web.
+			header {
+				Content-Security-Policy "img-src 'self' blob:; connect-src 'self'; media-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'self'"
+				defer
+			}
 			reverse_proxy web:3000 {
 				# La página de error 500 de Next es HTML estático en inglés y no se
 				# puede sustituir desde Next: se cambia por la página en español.

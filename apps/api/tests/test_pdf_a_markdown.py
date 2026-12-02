@@ -443,7 +443,11 @@ def test_la_limpieza_con_enlaces_de_obsidian_solo_activa_los_propios() -> None:
     ]
 
 
-def test_un_enlace_de_obsidian_escrito_en_el_pdf_sale_escapado(tmp_path: Path) -> None:
+def test_un_enlace_de_obsidian_escrito_en_el_pdf_sale_escapado(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Con el id fijo, el PDF lleva exactamente la línea que escribe la herramienta.
+    monkeypatch.setattr(rapido, "_nuevo_id", lambda: CARPETA.removeprefix("imagenes-"))
     documento = pymupdf.open()
     hoja = documento.new_page()
     hoja.insert_htmlbox(pymupdf.Rect(50, 50, 545, 120), f"<h1>Obsidian</h1><p>{CONTENIDO}</p>")
@@ -451,9 +455,12 @@ def test_un_enlace_de_obsidian_escrito_en_el_pdf_sale_escapado(tmp_path: Path) -
     hoja.insert_text((60, 220), f"![[{CARPETA}/imagen-001.png]]", fontsize=11)
     hoja.insert_image(pymupdf.Rect(100, 500, 400, 725), pixmap=_pixmap())
     resultado = _convertir(tmp_path, documento.tobytes(), opciones=Opciones(enlaces="obsidian"))
+    assert _carpeta_del_zip(resultado.ruta) == CARPETA
     texto = _zip(resultado.ruta)["documento.md"].decode("utf-8")
     assert "\\[\\[secreto.png]]" in texto
     assert "![[secreto.png]]" not in texto
+    # La misma línea que escribe la herramienta, venida del PDF, sale escapada.
+    assert f"!\\[\\[{CARPETA}/imagen-001.png]]" in texto
     # Solo la línea que escribe la herramienta queda activa.
     assert texto.count("![[") == 1
     assert f"![[{CARPETA}/imagen-001.png]]" in texto.splitlines()
@@ -1132,7 +1139,11 @@ def test_una_linea_de_imagen_que_no_es_nuestra_se_neutraliza() -> None:
     ]
 
 
-def test_el_marcado_del_pdf_sale_neutralizado(tmp_path: Path) -> None:
+def test_el_marcado_del_pdf_sale_neutralizado(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Con el id fijo, `PELIGROSAS` lleva exactamente la línea de imagen que escribe la herramienta.
+    monkeypatch.setattr(rapido, "_nuevo_id", lambda: CARPETA.removeprefix("imagenes-"))
     documento = pymupdf.open()
     hoja = documento.new_page()
     hoja.insert_htmlbox(pymupdf.Rect(50, 50, 545, 120), f"<h1>Marcado</h1><p>{CONTENIDO}</p>")
@@ -1146,11 +1157,14 @@ def test_el_marcado_del_pdf_sale_neutralizado(tmp_path: Path) -> None:
     texto = contenido["documento.md"].decode("utf-8")
     assert CONTENIDO in texto
     assert "&lt;script>" in texto
-    propia = "![](imagenes-xxxxxx/imagen-001.png)"
+    propia = f"![]({CARPETA}/imagen-001.png)"
+    assert propia in PELIGROSAS
+    assert _carpeta_del_zip(resultado.ruta) == CARPETA
     _sin_marcado_activo(texto, frozenset({propia}))
     # La línea igual a la nuestra que viene del texto del PDF también sale escapada: solo queda
     # activo el enlace que escribe la herramienta.
     assert texto.splitlines().count(propia) == 1
+    assert f"!\\[]({CARPETA}/imagen-001.png)" in texto
     assert set(contenido) == {"documento.md", "imagenes-xxxxxx/imagen-001.png"}
 
 

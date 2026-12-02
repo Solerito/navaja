@@ -17,15 +17,12 @@ después de que este se aísle.
 """
 
 from pathlib import Path
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
 from navaja_api.herramientas.contrato import Entrada, Ficha, Limites, Resultado
 from navaja_api.herramientas.pdf_a_markdown import rapido
-from navaja_api.herramientas.pdf_a_markdown.rapido import Enlaces
-
-Imagenes = Literal["incluir", "omitir"]
+from navaja_api.herramientas.pdf_a_markdown.rapido import Enlaces, Imagenes
 
 
 class Opciones(BaseModel):

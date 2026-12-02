@@ -161,6 +161,12 @@ describe("página de pdf-a-markdown: vista previa", () => {
     expect(src).toMatch(/^blob:/);
     expect(document.querySelector(".vista-markdown script")).toBeNull();
     expect(screen.getByRole("heading", { name: "Informe" })).toBeTruthy();
+    // La caja con desplazamiento se alcanza con el teclado y tiene nombre.
+    const caja = screen.getByRole("region", {
+      name: textos.vistaMarkdown.contenido,
+    });
+    expect(caja.getAttribute("tabindex")).toBe("0");
+    expect(caja.classList.contains("vista-markdown")).toBe(true);
 
     await usuario.click(copiar);
     expect(escribir).toHaveBeenCalledWith(MD);

@@ -32,13 +32,12 @@ type Estado =
     }
   | {
       readonly fase: "listo";
-      readonly nombre: string;
-      readonly tamano: number;
       readonly url: string;
       readonly aviso: Aviso | null;
       /**
-       * El resultado, para la vista de la herramienta (si tiene). Se suelta al
-       * volver a otra fase: el `Blob` deja de estar referenciado.
+       * El resultado: su nombre y su tamaño, y el `Blob` para la vista de la
+       * herramienta (si tiene). Se suelta al volver a otra fase: el `Blob` deja
+       * de estar referenciado.
        */
       readonly resultado: Resultado;
     }
@@ -317,8 +316,6 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
       focoPendiente.current = "listo";
       setEstado({
         fase: "listo",
-        nombre: resultado.nombre,
-        tamano: resultado.datos.size,
         url: URL.createObjectURL(resultado.datos),
         aviso: resultado.aviso ?? null,
         resultado,
@@ -511,16 +508,16 @@ export function Flujo({ herramienta }: { herramienta: Herramienta }) {
             )}
             <p className="min-w-0">
               <span className="block break-words font-medium">
-                {estado.nombre}
+                {estado.resultado.nombre}
               </span>
               <span className="block text-acero text-sm tabular-nums">
-                {formatearTamano(estado.tamano)}
+                {formatearTamano(estado.resultado.datos.size)}
               </span>
             </p>
             <div className="flex flex-col gap-3 sm:flex-row">
               <a
                 className="boton boton-principal"
-                download={estado.nombre}
+                download={estado.resultado.nombre}
                 href={estado.url}
               >
                 {textos.flujo.descargar}

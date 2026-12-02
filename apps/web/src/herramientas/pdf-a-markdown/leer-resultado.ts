@@ -90,8 +90,9 @@ function tabla(): Uint32Array {
 export function crc32(bytes: Uint8Array): number {
   const t = tabla();
   let crc = 0xffffffff;
-  for (const byte of bytes) {
-    crc = t[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  // Con índice: es el bucle caliente (hasta 50 MiB) y así no crea un iterador.
+  for (let i = 0; i < bytes.length; i++) {
+    crc = t[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
   }
   return (crc ^ 0xffffffff) >>> 0;
 }
@@ -285,8 +286,10 @@ function leerEntradas(bytes: Uint8Array): Entrada[] {
 }
 
 function comprobarNombresYTopes(entradas: readonly Entrada[]) {
+  // Las imágenes no se cuentan aquí: `leerEntradas` admite como mucho
+  // `TOPES.imagenes + 1` entradas y, sin repetidas y con `documento.md`, no
+  // caben más de `TOPES.imagenes`.
   const vistos = new Set<string>();
-  let imagenes = 0;
   let total = 0;
   for (const entrada of entradas) {
     if (vistos.has(entrada.nombre)) {
@@ -297,9 +300,7 @@ function comprobarNombresYTopes(entradas: readonly Entrada[]) {
       if (entrada.descomprimido > TOPES.bytesMarkdown) {
         fallar("El .md pasa del tope.");
       }
-    } else if (RUTA_IMAGEN.test(entrada.nombre)) {
-      imagenes += 1;
-    } else {
+    } else if (!RUTA_IMAGEN.test(entrada.nombre)) {
       fallar("Nombre no permitido.");
     }
     total += entrada.descomprimido;
@@ -307,7 +308,7 @@ function comprobarNombresYTopes(entradas: readonly Entrada[]) {
   if (!vistos.has(NOMBRE_MD)) {
     fallar("Falta documento.md.");
   }
-  if (imagenes > TOPES.imagenes || total > TOPES.bytesTotal) {
+  if (total > TOPES.bytesTotal) {
     fallar("Pasa de los topes.");
   }
 }
@@ -370,6 +371,17 @@ async function datosDe(
   return datos;
 }
 
+/**
+ * Deja libre el hilo principal un momento, para que la página se siga
+ * pintando (y responda) en un móvil mientras se descomprime y se comprueba el
+ * CRC-32 de un `.zip` grande.
+ */
+const BYTES_ENTRE_PAUSAS = 1024 * 1024;
+
+function ceder(): Promise<void> {
+  return new Promise((seguir) => setTimeout(seguir, 0));
+}
+
 /** El `.md` y las imágenes de un `.zip` del servidor, o `ErrorLectura`. */
 export async function leerZip(datos: Blob): Promise<ContenidoResultado> {
   if (datos.size > TOPES.bytesTotal || datos.size < TAMANO_FIN) {
@@ -380,7 +392,16 @@ export async function leerZip(datos: Blob): Promise<ContenidoResultado> {
   comprobarNombresYTopes(entradas);
   let markdown = "";
   const imagenes = new Map<string, Blob>();
+  // Se cede entre entrada y entrada cada `BYTES_ENTRE_PAUSAS`: con cada una, un
+  // `setTimeout` puede tardar varios milisegundos, y un `.zip` pequeño se lee
+  // de una vez sin que se note.
+  let desdeLaPausa = 0;
   for (const entrada of entradas) {
+    if (desdeLaPausa >= BYTES_ENTRE_PAUSAS) {
+      await ceder();
+      desdeLaPausa = 0;
+    }
+    desdeLaPausa += entrada.descomprimido;
     const contenido = await datosDe(bytes, entrada);
     if (entrada.nombre === NOMBRE_MD) {
       markdown = comoTexto(contenido);

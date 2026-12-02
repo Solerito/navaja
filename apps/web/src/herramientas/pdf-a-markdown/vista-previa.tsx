@@ -135,10 +135,14 @@ export function VistaPrevia({ resultado }: PropiedadesVistaResultado) {
               )}
             </p>
           )}
-          <div
+          {/* Una `section` con nombre es una región (`role="region"`). */}
+          <section
+            aria-label={textosVista.contenido}
             className="vista-markdown max-h-[36rem] overflow-auto rounded-lg border border-linea bg-papel p-4"
             // biome-ignore lint/security/noDangerouslySetInnerHtml: es el HTML de `pintar.ts`, saneado allí (sin HTML crudo salvo cuatro etiquetas sin atributos, imágenes solo `blob:` del `.zip` y enlaces solo http y https).
             dangerouslySetInnerHTML={{ __html: estado.html }}
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: es una caja con desplazamiento propio; sin `tabIndex`, quien usa el teclado no puede desplazarla (axe, «scrollable-region-focusable»).
+            tabIndex={0}
           />
         </>
       ) : null}

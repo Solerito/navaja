@@ -41,7 +41,7 @@ describe("pdf-a-markdown en la web", () => {
         .exec(codigo)?.[1]
         .split(",")
         .map((valor) => valor.trim().replaceAll('"', ""));
-    expect(literales(herramienta, "Imagenes")).toEqual([...IMAGENES]);
+    expect(literales(rapido, "Imagenes")).toEqual([...IMAGENES]);
     expect(literales(rapido, "Enlaces")).toEqual([...ENLACES]);
     expect(pdfAMarkdown.opcionesPorDefecto).toEqual(opcionesPorDefecto);
     expect(opcionesPorDefecto).toEqual({
@@ -64,8 +64,13 @@ describe("pdf-a-markdown en la web", () => {
     const antes = textos.opciones["pdf-a-markdown"].antesDeSubir(150);
     expect(antes).toContain("150 páginas");
     expect(antes).toContain("protegidos");
-    expect(antes).toContain(".md");
-    expect(antes).toContain(".zip");
+    // Qué se descarga depende de la opción «Imágenes»: lo dice cada opción.
+    expect(antes).not.toContain(".zip");
+    const { incluir, omitir } =
+      textos.opciones["pdf-a-markdown"].imagenes.valores;
+    expect(incluir.descripcion).toContain(".zip");
+    expect(omitir.descripcion).toContain(".md");
+    expect(omitir.descripcion).not.toContain(".zip");
   });
 
   it("el aviso de imágenes omitidas tiene su texto", () => {

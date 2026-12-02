@@ -1,11 +1,21 @@
 "use client";
 
-import { type ComponentType, lazy } from "react";
+import { type ComponentType, createElement, lazy } from "react";
 import type { PropiedadesVistaResultado } from "@/herramientas/contrato";
+import { textos } from "@/textos/es";
 
-/** Si la descarga del componente falla, no hay vista previa: queda la descarga. */
-function SinVista(): null {
-  return null;
+/**
+ * Si la descarga del componente falla (sin conexión, una versión nueva del
+ * sitio), lo dice como la vista cuando no puede leer el resultado: la descarga
+ * de arriba sigue funcionando. Sin JSX, para que este módulo frontera siga
+ * siendo pequeño y `.ts`.
+ */
+function SinVista() {
+  return createElement(
+    "p",
+    { className: "rounded-lg border border-linea bg-fondo p-3" },
+    textos.vistaMarkdown.noDisponible,
+  );
 }
 
 /**

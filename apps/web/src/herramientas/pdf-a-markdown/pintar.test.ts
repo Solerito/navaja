@@ -162,3 +162,33 @@ describe("pintarMarkdown: documentos grandes", () => {
     expect(html).toContain("![[secreto.png]]");
   });
 });
+
+describe("pintarMarkdown: forma de la salida", () => {
+  it("la tabla sigue siendo tabla, dentro de un envoltorio que desplaza", () => {
+    const html = pintar("|a|b|\n|---|---|\n|1|2|\n");
+    expect(html).toContain('<div class="tabla"><table>');
+    expect(html).toContain("</table></div>");
+  });
+
+  it("las imágenes cargan en diferido", () => {
+    expect(pintar(`![](${RUTA})`)).toContain(
+      `<img src="${URL_BLOB}" alt="" loading="lazy" decoding="async">`,
+    );
+  });
+
+  it.each([
+    `![[${RUTA}x]]`,
+    `![[x${RUTA}]]`,
+    `![[${RUTA} ]]`,
+    `![[${RUTA}]`,
+    `![[${"a".repeat(5000)}]]`,
+  ])("![[...]] solo con la ruta exacta y ]] justo detrás: %s", (markdown) => {
+    expect(pintar(markdown)).not.toContain("<img");
+  });
+
+  it("muchos ![[ sin cerrar no tardan más de la cuenta", () => {
+    const inicio = performance.now();
+    pintar(`${"![[".repeat(20_000)} fin`);
+    expect(performance.now() - inicio).toBeLessThan(2000);
+  });
+});

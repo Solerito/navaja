@@ -47,6 +47,8 @@ const ETIQUETA = /^<(\/?)(br|sup|u|mark)>/;
 const ETIQUETAS_CON_CIERRE = new Set(["sup", "u", "mark"]);
 const TIPO_ETIQUETA = "etiqueta_permitida";
 const REL_ENLACE = "noopener noreferrer nofollow";
+/** Todas las rutas de imagen del servidor miden lo mismo (`RUTA_IMAGEN`). */
+const LONGITUD_RUTA_IMAGEN = "imagenes-abc123/imagen-001.png".length;
 
 function imagenesDe(env: unknown): ReadonlyMap<string, string> {
   const imagenes = (env as Partial<EntornoVista> | undefined)?.imagenes;
@@ -86,14 +88,18 @@ function etiquetaPermitida(state: StateInline, silent: boolean): boolean {
   return true;
 }
 
-/** `![[ruta]]` de Obsidian, solo si la ruta está en el `.zip`; si no, queda como texto. */
+/**
+ * `![[ruta]]` de Obsidian, solo si la ruta está en el `.zip`; si no, queda
+ * como texto. Mira solo los caracteres que mide una ruta válida y el `]]` justo
+ * detrás, sin buscar por el resto del párrafo: el coste no crece con él.
+ */
 function imagenDeObsidian(state: StateInline, silent: boolean): boolean {
   const { src, pos } = state;
   if (src.charCodeAt(pos) !== 0x21 /* ! */ || !src.startsWith("![[", pos)) {
     return false;
   }
-  const fin = src.indexOf("]]", pos + 3);
-  if (fin < 0) {
+  const fin = pos + 3 + LONGITUD_RUTA_IMAGEN;
+  if (!src.startsWith("]]", fin)) {
     return false;
   }
   const ruta = src.slice(pos + 3, fin);
@@ -143,6 +149,8 @@ function sanearHijos(
         hijo.attrs = [
           ["src", url],
           ["alt", atributo(hijo, "alt") ?? ""],
+          ["loading", "lazy"],
+          ["decoding", "async"],
         ];
         salida.push(hijo);
       }
@@ -224,6 +232,10 @@ function crearMarkdownIt(): MarkdownIt {
     `<pre><code>${escapeHtml(tokens[indice].content)}</code></pre>\n`;
   md.renderer.rules.fence = codigo;
   md.renderer.rules.code_block = codigo;
+  // La tabla sigue siendo tabla (para el lector de pantalla); el desplazamiento
+  // horizontal lo pone un envoltorio.
+  md.renderer.rules.table_open = () => '<div class="tabla"><table>\n';
+  md.renderer.rules.table_close = () => "</table></div>\n";
   return md;
 }
 

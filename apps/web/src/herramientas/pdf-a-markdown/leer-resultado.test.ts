@@ -125,10 +125,24 @@ describe("leerZip", () => {
         descomprimido: MD.length + 10,
       },
     ]);
-    // Datos que se salen hacia el directorio central.
-    await rechaza([
-      { nombre: "documento.md", datos: MD, comprimido: MD.length + 500 },
-    ]);
+  });
+
+  it("rechaza datos que se salen hacia el directorio central", async () => {
+    // Con deflate (sin la regla de guardado) y guardado con los dos tamaños
+    // iguales: solo puede rechazarlo la comprobación de límites.
+    for (const metodo of [8, 0]) {
+      await expect(
+        leer([
+          {
+            nombre: "documento.md",
+            datos: MD,
+            metodo,
+            comprimido: 5000,
+            ...(metodo === 0 ? { descomprimido: 5000 } : {}),
+          },
+        ]),
+      ).rejects.toThrow("Los datos se salen del archivo.");
+    }
   });
 
   it("rechaza zip64", async () => {

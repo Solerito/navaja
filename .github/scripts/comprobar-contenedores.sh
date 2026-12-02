@@ -59,9 +59,14 @@ docker compose run --rm --no-deps proxy caddy validate --config /etc/caddy/Caddy
 echo "Versión de Ghostscript en la imagen de la API"
 docker compose exec -T api gs --version
 
-echo "La web carga"
+echo "La web carga, con la CSP parcial del proxy"
 comprobar 200 "$base/"
 contiene '<html lang="es"'
+grep -qiF "content-security-policy: img-src 'self' blob:; connect-src 'self';" "$cabeceras" ||
+  fallo "La web no lleva la CSP del proxy"
+comprobar 200 "$base/herramientas/pdf-a-markdown"
+grep -qi '^content-security-policy: ' "$cabeceras" ||
+  fallo "La página de una herramienta no lleva la CSP del proxy"
 
 echo "La API responde a través del proxy"
 comprobar 200 "$base/api/salud"
@@ -238,7 +243,9 @@ grep -qi '^content-disposition: attachment; filename="documento.zip"' "$cabecera
   fallo "El resultado de PDF a Markdown no se descarga como documento.zip"
 grep -qi '^content-type: application/zip' "$cabeceras" ||
   fallo "El resultado de PDF a Markdown no es application/zip"
-python3 - "$cuerpo" <<'PYTHON' || fallo "El .zip de PDF a Markdown no es el esperado"
+# Escribe el nombre de la carpeta de las imágenes, que tampoco puede salir en los registros.
+carpeta_markdown=$(
+  python3 - "$cuerpo" <<'PYTHON'
 import re
 import sys
 import zipfile
@@ -255,7 +262,10 @@ with zipfile.ZipFile(sys.argv[1]) as archivo:
     assert f"![[{imagen}]]" in texto.splitlines()
     assert "![](" not in texto
     assert archivo.read(imagen).startswith(b"\x89PNG\r\n\x1a\n")
+print(imagen.split("/")[0])
 PYTHON
+) || fallo "El .zip de PDF a Markdown no es el esperado"
+[ -n "$carpeta_markdown" ] || fallo "No se ha leído la carpeta de las imágenes de PDF a Markdown"
 
 echo "Los registros de la API y del proxy no llevan el id, el nombre ni el contenido"
 registros="$temporal/registros"
@@ -278,7 +288,9 @@ for secreto in "$id_comprimir" "$(basename "$pdf_comprimir")"; do
 done
 grep -qF 'herramienta=pdf-a-markdown' "$registros" ||
   fallo "No se encuentra la línea del trabajo de pdf-a-markdown en los registros de la API"
-for secreto in "$id_markdown" "$(basename "$pdf_markdown")" 'marca-pdf-a-markdown'; do
+# Ni las opciones (`obsidian`) ni la carpeta al azar del resultado.
+for secreto in "$id_markdown" "$(basename "$pdf_markdown")" 'marca-pdf-a-markdown' \
+  "$carpeta_markdown" 'obsidian'; do
   if grep -qF -- "$secreto" "$registros"; then
     fallo "Los registros contienen el id, el nombre o el contenido del trabajo de pdf-a-markdown"
   fi

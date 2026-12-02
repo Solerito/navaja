@@ -234,9 +234,12 @@ export const textos = {
       },
     },
     "pdf-a-markdown": {
-      /** Lo que conviene saber antes de subir; `paginas` es el máximo de la ficha. */
+      /**
+       * Lo que no admite el servidor; `paginas` es el máximo de la ficha. Qué
+       * se descarga lo dice cada opción de «Imágenes».
+       */
       antesDeSubir: (paginas: number) =>
-        `No admite PDF protegidos con contraseña o con restricciones (de impresión, copia o edición) ni de más de ${paginas} páginas. Descargarás un archivo .md o, si se extraen imágenes, un .zip con el .md y una carpeta con las imágenes.`,
+        `No admite PDF protegidos con contraseña o con restricciones (de impresión, copia o edición) ni de más de ${paginas} páginas.`,
       imagenes: {
         titulo: "Imágenes",
         valores: {
@@ -273,6 +276,8 @@ export const textos = {
   /** Vista previa del Markdown de un resultado y el botón de copiarlo. */
   vistaMarkdown: {
     titulo: "Vista previa",
+    /** Nombre de la caja con desplazamiento que lleva el documento pintado. */
+    contenido: "Vista previa del documento",
     preparando: "Preparando la vista previa…",
     noDisponible:
       "No se puede mostrar la vista previa de este resultado. La descarga funciona igual.",
