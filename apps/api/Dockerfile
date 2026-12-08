@@ -11,7 +11,7 @@
 # (`.github/workflows/ci.yml`); una prueba lo comprueba.
 FROM ghcr.io/astral-sh/uv:0.13.11@sha256:1ea230654c80de5037be1cee4885211349a1cbae3606d4d69c9bd975783759e1 AS uv
 
-FROM python:3.13.18-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90 AS construccion
+FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS construccion
 COPY --from=uv /uv /bin/uv
 # Bytecode compilado al construir (en ejecución el disco es de solo lectura),
 # copias en vez de enlaces (la caché es un montaje que no llega a la imagen) y
@@ -33,7 +33,7 @@ COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-editable
 
-FROM python:3.13.18-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90 AS ejecucion
+FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS ejecucion
 # De dónde sale la imagen y su licencia: GHCR la enlaza con el repositorio.
 LABEL org.opencontainers.image.source="https://github.com/Solerito/navaja" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
