@@ -72,16 +72,18 @@ class ProveedorNvidia(ProveedorHttp):
             limite=self._limite(limite),
             cancelar=cancelar,
         )
-        return Respuesta(texto_de_respuesta(datos), "nvidia")
+        texto, cortada = texto_de_respuesta(datos)
+        return Respuesta(texto, "nvidia", cortada)
 
 
-def texto_de_respuesta(datos: object) -> str:
-    """El texto de `choices[0].message.content`, o `ia-respuesta-no-valida`.
+def texto_de_respuesta(datos: object) -> tuple[str, bool]:
+    """El texto de `choices[0].message.content` y si está cortado, o `ia-respuesta-no-valida`.
 
     `finish_reason`: `stop` vale; `length` (cortada) vale si trae algo; el resto (por ejemplo
     `content_filter`) no. Un contenido vacío con `stop` es una página sin texto.
     """
     texto: str | None = None
+    cortada = False
     if isinstance(datos, dict):
         elecciones = datos.get("choices")
         if isinstance(elecciones, list) and elecciones and isinstance(elecciones[0], dict):
@@ -101,6 +103,7 @@ def texto_de_respuesta(datos: object) -> str:
                 fin in ("stop", None) or (fin == "length" and contenido.strip())
             ):
                 texto = contenido
+                cortada = fin == "length"
     if texto is None:
         raise ErrorIA("ia-respuesta-no-valida", 200)
-    return texto
+    return texto, cortada

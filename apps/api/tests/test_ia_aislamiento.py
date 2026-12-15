@@ -17,8 +17,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from navaja_api.config import VARIABLES_CLAVES, Config
-from navaja_api.main import crear_app
+from navaja_api.config import VARIABLES_CLAVES, Config, ConfigIA, Secreto
+from navaja_api.main import crear_app, exigir_volcados_impedidos
+from navaja_api.seguridad.aislamiento import AislamientoNoDisponible
 from navaja_api.trabajos.gestor import GestorTrabajos
 
 CLAVE = "clave-de-prueba-que-no-debe-llegar-a-un-trabajo-9054"
@@ -141,3 +142,47 @@ def test_lo_que_carga_el_proceso_de_un_trabajo_no_importa_el_paquete_ia() -> Non
         [sys.executable, "-c", codigo], capture_output=True, text=True, check=True, timeout=60
     )
     assert salida.stdout.strip() == "[]"
+
+
+def _config_con_clave(tmp_path: Path) -> Config:
+    return Config(carpeta_trabajos=tmp_path / "trabajos", ia=ConfigIA(nvidia_clave=Secreto(CLAVE)))
+
+
+def test_en_linux_con_claves_y_sin_poder_impedir_volcados_la_api_no_arranca(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`unsetenv` no borra `/proc/<pid>/environ`: sin proceso no volcable, otro proceso del
+    mismo usuario leería las claves. El mensaje es fijo y no lleva la clave."""
+    monkeypatch.setattr("navaja_api.main.impedir_volcados", lambda: False)
+    original = exigir_volcados_impedidos
+    monkeypatch.setattr(
+        "navaja_api.main.exigir_volcados_impedidos",
+        lambda config, impedidos: original(config, impedidos, "linux"),
+    )
+    app = crear_app(_config_con_clave(tmp_path))
+    with pytest.raises(AislamientoNoDisponible) as error, TestClient(app):
+        pass
+    assert CLAVE not in str(error.value)
+    assert not (tmp_path / "trabajos").exists()
+
+
+@pytest.mark.parametrize(
+    ("sistema", "impedidos", "con_clave", "falla"),
+    [
+        ("linux", False, True, True),
+        ("linux", True, True, False),
+        ("linux", False, False, False),
+        ("win32", False, True, False),
+        ("darwin", False, True, False),
+    ],
+)
+def test_solo_falla_en_linux_con_claves_y_sin_volcados_impedidos(
+    tmp_path: Path, sistema: str, impedidos: bool, con_clave: bool, falla: bool
+) -> None:
+    ia = ConfigIA(nvidia_clave=Secreto(CLAVE) if con_clave else None)
+    config = Config(carpeta_trabajos=tmp_path, ia=ia)
+    if falla:
+        with pytest.raises(AislamientoNoDisponible):
+            exigir_volcados_impedidos(config, impedidos, sistema)
+    else:
+        exigir_volcados_impedidos(config, impedidos, sistema)

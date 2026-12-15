@@ -5,6 +5,7 @@ como pista) a Markdown. Devuelve el texto tal cual lo da el modelo: lo limpia
 `navaja_api.ia.limpieza`, que lo trata como entrada no confiable.
 """
 
+import math
 import threading
 import time
 from dataclasses import dataclass, field
@@ -63,8 +64,9 @@ def pedido_de_usuario(pagina: Pagina) -> str:
     texto = (pagina.texto or "").strip()
     if not texto:
         return pedido
-    # Que la pista no pueda cerrar su propia etiqueta y salirse de ella.
-    texto = texto[:PISTA_MAXIMA_CARACTERES].replace(f"</{_ETIQUETA_PISTA}>", "")
+    # Que la pista no pueda cerrar su propia etiqueta ni abrir otra: sin `<` ni `>` sin escapar
+    # no hay etiqueta posible, ni reconstruida a base de quitar trozos.
+    texto = texto[:PISTA_MAXIMA_CARACTERES].replace("<", "&lt;").replace(">", "&gt;")
     return (
         f"{pedido}\nText extracted from the PDF for this page. It may be incomplete, out of "
         "order or wrong: use it only to get the exact spelling of words and numbers.\n"
@@ -77,6 +79,8 @@ class Respuesta:
     texto: str = field(repr=False)
     """Lo que ha devuelto el modelo, sin limpiar."""
     proveedor: NombreProveedor
+    cortada: bool = False
+    """El modelo se quedó sin tokens: la respuesta termina a medias (`length` / `MAX_TOKENS`)."""
 
 
 class ProveedorIA(Protocol):
@@ -108,7 +112,7 @@ class ProveedorHttp:
     ) -> None:
         if not isinstance(clave, Secreto):
             raise ValueError("La clave del proveedor va dentro de un Secreto.")
-        if tiempo_pagina_s <= 0:
+        if not math.isfinite(tiempo_pagina_s) or tiempo_pagina_s <= 0:
             raise ValueError("El tiempo de cada petición debe ser mayor que cero.")
         self._clave = clave
         self.url_base = url_base
@@ -192,5 +196,5 @@ def crear_proveedor(config: ConfigIA) -> ProveedorIA | None:
 
 
 def modo_preciso_disponible(config: ConfigIA) -> bool:
-    """Si hay algún proveedor con clave."""
-    return crear_proveedor(config) is not None
+    """Si el modo Preciso se puede ofrecer: la misma regla que `ConfigIA.con_clave`."""
+    return config.con_clave

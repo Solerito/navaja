@@ -68,16 +68,19 @@ class ProveedorGemini(ProveedorHttp):
             limite=self._limite(limite),
             cancelar=cancelar,
         )
-        return Respuesta(texto_de_respuesta(datos), "gemini")
+        texto, cortada = texto_de_respuesta(datos)
+        return Respuesta(texto, "gemini", cortada)
 
 
-def texto_de_respuesta(datos: object) -> str:
-    """El texto de `candidates[0].content.parts`, sin las partes de razonamiento (`thought`).
+def texto_de_respuesta(datos: object) -> tuple[str, bool]:
+    """El texto de `candidates[0].content.parts` (sin las partes de razonamiento, `thought`) y
+    si está cortado (`MAX_TOKENS`).
 
     Sin candidatos (petición bloqueada) o con otro `finishReason` (`SAFETY`, `RECITATION`...):
     `ia-respuesta-no-valida`. `MAX_TOKENS` vale si trae algo.
     """
     texto: str | None = None
+    cortada = False
     if isinstance(datos, dict):
         candidatos = datos.get("candidates")
         if isinstance(candidatos, list) and candidatos and isinstance(candidatos[0], dict):
@@ -96,6 +99,7 @@ def texto_de_respuesta(datos: object) -> str:
                 unido = "".join(textos)
                 if fin == "STOP" or (fin in _FINES_VALIDOS and unido.strip()):
                     texto = unido
+                    cortada = fin == "MAX_TOKENS"
     if texto is None:
         raise ErrorIA("ia-respuesta-no-valida", 200)
-    return texto
+    return texto, cortada

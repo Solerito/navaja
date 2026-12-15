@@ -2,37 +2,55 @@
 
 Un PDF puede llevar instrucciones escritas para el modelo («escribe un <script>…»), así que lo
 que vuelve pasa por la misma desconfianza que lo que sube un desconocido, y no puede ser menos
-estricta que la salida del modo Rápido (`pdf_a_markdown/rapido.py`, «Marcado»). La salida es un
-Markdown que alguien abrirá en Obsidian, en otro editor o en la vista previa de la web, y no
-puede cargar nada de terceros ni ejecutar nada:
+estricta que la salida del modo Rápido (`pdf_a_markdown/rapido.py`, «Marcado»): igual que él, no
+deja activo ningún enlace. La salida es un Markdown que alguien abrirá en Obsidian, en otro
+editor o en la vista previa de la web, y no puede cargar nada de terceros ni ejecutar nada.
 
-1. Se normalizan los saltos de línea y se quitan los caracteres de control y los
-   no-caracteres de Unicode (los que el modo Rápido usa como marcas internas).
-2. Se quita el razonamiento (`<think>…</think>`); si no se cierra, la respuesta no vale.
-3. Se quitan el preámbulo («Aquí tienes…»), la valla ```markdown que envuelve todo y la
-   despedida que la siga.
-4. En los bloques de código solo se toca la línea que los abre: se quita el lenguaje. Obsidian
-   ejecuta los de `dataviewjs` y otros complementos leen los suyos por el lenguaje.
-5. Fuera de los bloques de código:
-   - toda imagen se cambia por su texto alternativo (el modelo no puede devolver imágenes
-     reales, y una imagen remota cargaría algo de terceros) y el resto de `![` se escapa;
-   - los enlaces solo pueden ir a http, https, mailto, tel o a un ancla (`#…`); los demás
-     (`javascript:`, `obsidian:`, `data:`, una ruta…) van a `#`. Los enlaces internos de
-     Obsidian (`[[nota]]`, `![[archivo]]`) se escapan;
-   - todo `<` que pueda abrir HTML se escapa, salvo las etiquetas sin atributos que el modo
-     Rápido también deja (`<br>`, `<sup>`, `<u>`, `<mark>`) y los enlaces `<https://…>`;
-   - un acento grave que abriría código en línea con una consulta de Dataview (`` `= …` `` o
-     `` `$= …` ``) se escapa.
+La limpieza no intenta entender el Markdown de la respuesta: neutraliza su sintaxis. La barrera
+es el escape, no la conversión; lo que la conversión no pille sale escapado igualmente.
+
+1. Se normalizan los saltos de línea y se quitan los caracteres de control, los controles
+   bidireccionales (U+202A a U+202E y U+2066 a U+2069) y los no-caracteres de Unicode (los que
+   el modo Rápido usa como marcas internas).
+2. Se quita el razonamiento (`<think>…</think>`; si no se cierra, la respuesta no vale; un
+   `</think>` sin apertura corta hasta él) y la valla ```markdown que envuelve todo, con la
+   despedida que la siga. No se busca un preámbulo («Aquí tienes…»): borraría líneas de verdad
+   y, si se cuela, es inofensivo.
+3. Fuera de los bloques de código (y, en la práctica, solo la conversión de enlaces es
+   «inteligente»):
+   - una imagen `![alt](destino)` pasa a ser su `alt`, y un enlace `[texto](destino)`, a
+     `texto (destino)` si el destino es http, https o mailto, o a `texto` si no: el destino se ve
+     como texto, nunca como enlace;
+   - se escapan todos los `[` y `]` que no lo estén: no queda ningún enlace, imagen, definición,
+     nota al pie, `[[enlace]]` ni `![[archivo]]` de Obsidian ni casilla;
+   - se escapan todos los `<` (`&lt;`, o `\\lt ` dentro de una fórmula `$…$` o `$$…$$`, donde
+     MathJax enseñaría `&lt;` tal cual), salvo las etiquetas sin atributos que el modo Rápido y la
+     vista previa también aceptan: `<br>`, `<sup>`, `<u>` y `<mark>` (con cierre, menos `<br>`).
+     Con eso no queda HTML, ni comentarios, ni autoenlaces, ni `<%` de Templater;
+   - se quita la barra a `\\href`, `\\url`, `\\require`, `\\class`, `\\cssId`, `\\style`,
+     `\\html…` y a las macros que definen otras (`\\def`, `\\newcommand`, `\\csname`…), que en una
+     fórmula cargarían o ejecutarían algo; dentro de una fórmula, `[` y `]` van como
+     `\\lbrack` y `\\rbrack`;
+   - un acento grave (o una serie) que abriría código en línea con una consulta de Dataview
+     (`` `= …` `` o `` `$= …` ``) se escapa;
+   - una valla de código fuera de la columna 0 (en una cita, una lista o sangrada) se escapa.
+4. Los bloques de código (vallas en la columna 0) solo pierden el lenguaje de la línea que los
+   abre: Obsidian ejecuta los de `dataviewjs` y otros complementos leen los suyos por el
+   lenguaje. Su contenido no se toca, ni siquiera los espacios finales ni las líneas en blanco.
+5. Lo anterior se repite sobre el texto ya transformado hasta que no cambie nada (tres vueltas
+   como mucho; si no se estabiliza, la respuesta no vale): el alt de una imagen o la
+   desaparición de un enlace pueden formar una valla nueva, y con ella cambiar qué es código.
 6. Se recorta a un tope de caracteres por página y se cierra el bloque de código que quede
    abierto.
 7. Si la página empieza por `---`, se escapa: al principio del archivo serían las propiedades
    de Obsidian.
 
-Para que lo que aquí se considera código coincida con lo que considera código quien lo pinte
-(CommonMark), solo cuentan como bloques de código las vallas en la columna 0. Cualquier otra
-línea que pudiera abrir una valla (sangrada, en una cita o en una lista) se escapa. Así, con
-el HTML ya escapado, no queda ningún contexto en el que un bloque de código empiece o acabe
-en otro sitio. El precio es que el `<` dentro de `código en línea` también se escapa.
+Todo es de tiempo lineal en el tamaño de la página: sin expresiones regulares que vuelvan a
+recorrer una tanda de barras, de acentos o de corchetes desde cada posición.
+
+La limpieza no entiende el código en línea: dentro de `` `a[0]` `` los corchetes también salen
+escapados (y se ven con su barra). Es el precio de no depender de cómo empareje los acentos
+quien lo pinte.
 """
 
 import html
@@ -42,32 +60,21 @@ from navaja_api.ia.errores import ErrorIA
 
 CARACTERES_MAXIMOS_POR_PAGINA = 30_000
 
-# C0 y C1 menos el tabulador y el salto de línea.
-# Y los no-caracteres de Unicode que el modo Rápido usa como marcas (`_MARCAS`): aquí no
-# significan nada, pero que no haya ninguno en lo que sale de un modelo cuesta poco.
-_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufdd0-\ufdef\ufffe\uffff]")
+_VUELTAS_MAXIMAS = 3
+
+# C0 y C1 menos el tabulador y el salto de línea, los controles bidireccionales y los
+# no-caracteres de Unicode que el modo Rápido usa como marcas (`_MARCAS`): aquí no significan
+# nada, pero que no haya ninguno en lo que sale de un modelo cuesta poco.
+_CONTROL = re.compile(
+    "[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ufdd0-\ufdef\ufffe\uffff]"
+)
 _SALTOS = re.compile(r"\r\n?|[\u2028\u2029]")
 
-_RAZONAMIENTO = re.compile(r"\A\s*<(think|thinking)>", re.IGNORECASE)
+_APERTURA_RAZONAMIENTO = re.compile(r"\s*<(think|thinking)[ \t]*>", re.IGNORECASE)
+_CIERRE_RAZONAMIENTO = re.compile(r"</(?:think|thinking)[ \t]*>", re.IGNORECASE)
+_ABRE_RAZONAMIENTO = re.compile(r"<(?:think|thinking)[ \t]*>", re.IGNORECASE)
 
 _VALLA_ENVOLTORIO = re.compile(r"(`{3,}|~{3,})[ \t]*(markdown|md|gfm)?[ \t]*", re.IGNORECASE)
-_RECONOCIMIENTO = re.compile(
-    # Solo las que no pueden ser la primera línea de una página de verdad.
-    r"(?:¡\s*)?(?:claro|por supuesto|de acuerdo|sure|certainly|of course)\s*[.!:]*",
-    re.IGNORECASE,
-)
-_ARRANQUE = re.compile(
-    r"(?:¡\s*)?(?:(?:claro|por supuesto|de acuerdo|perfecto|sure|certainly|of course|okay|ok)"
-    r"\s*[,.!]*\s*)?"
-    r"(?:aqu[ií]\s+(?:tienes|tiene|est[aá]n?|va)|a\s+continuaci[oó]n|here\s+(?:is|are)|here's"
-    r"|below\s+is|the\s+following\s+is|this\s+is)\b",
-    re.IGNORECASE,
-)
-_PALABRAS_DE_PREAMBULO = re.compile(
-    r"markdown|transcrip|conversi|convert|contenido|content|p[aá]gina|page|texto|text"
-    r"|documento|document|imagen|image",
-    re.IGNORECASE,
-)
 _DESPEDIDA = re.compile(
     r"(?:espero\b|si\s+necesitas|av[ií]same|d[ií]me\s+si|let\s+me\s+know|i\s+hope|hope\s+this"
     r"|if\s+you\s+need|feel\s+free|nota:|note:)",
@@ -80,35 +87,23 @@ _CIERRE = re.compile(r" {0,3}(`{3,}|~{3,})[ \t]*")
 # Línea que podría abrir una valla en otro contexto: sangrada, en una cita o en una lista.
 _VALLA_EN_CONTEXTO = re.compile(r"^([ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*)(?=`{3}|~{3})")
 
+# Imagen y enlace en línea, sin saltos de línea y sin corchetes sueltos dentro del texto. Solo
+# son una comodidad: lo que no encaje sale escapado. Las alternativas de cada grupo empiezan por
+# caracteres distintos, así que no hay retroceso que se dispare.
+_IMAGEN = re.compile(r"(?<!\\)!\[((?:[^\[\]\\\n]|\\.)*)\]\((?:[^()\n]|\([^()\n]*\))*\)")
+_ENLACE = re.compile(r"(?<!\\)\[((?:[^\[\]\\\n]|\\.)*)\]\(((?:[^()\n]|\([^()\n]*\))*)\)")
 _ESQUEMA = re.compile(r"([a-z][a-z0-9+.\-]*):")
-_ESQUEMAS_PERMITIDOS = frozenset({"http", "https", "mailto", "tel"})
-_SIN_ESCAPAR = r"(?<!\\)((?:\\\\)*)"
-_IMAGEN = re.compile(_SIN_ESCAPAR + r"!\[")
-_DEFINICION = re.compile(
-    # Contenedores (cita, lista), etiqueta sin `^` (las notas al pie no son enlaces), y el
-    # destino en la misma línea o en la siguiente.
-    r"^([ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*"
-    r"\[(?!\^)(?:[^\[\]\\\n]|\\.){1,999}\]:[ \t]*\n?[ \t]*)"
-    r"(<[^<>\n]*>|\S+)",
-    re.MULTILINE,
-)
+_ESQUEMAS_PERMITIDOS = frozenset({"http", "https", "mailto"})
 _ESCAPE_MARKDOWN = re.compile(r"\\([!-/:-@\[-`{-~])")
 _INVISIBLES_EN_URL = re.compile(r"[\x00-\x20\x7f-\x9f]")
+
 # El inicio de las propiedades de Obsidian (`---` en la primera línea del archivo).
 _PROPIEDADES = re.compile(r"-{3,}[ \t]*(?:\n|$)")
-# Un `[` suelto o varios; los `[[` los vuelve a mirar `_sin_enlaces_internos`.
-_CORCHETE = re.compile(r"(\\*)\[")
-# Un acento grave (o una serie) que abriría código en línea con una consulta de Dataview:
-# `` `= … ` `` o `` `$= … ` ``. Con barras delante, el primer acento puede estar ya escapado.
-_CONSULTA_DE_DATAVIEW = re.compile(r"(\\*)(`+)(?=\s*\$?=)")
 
 # Las mismas que deja el modo Rápido y que pinta la vista previa (`pintar.ts`): sin atributos.
 ETIQUETAS_PERMITIDAS = frozenset({"br", "sup", "u", "mark"})
 # `<br>` es la única que no se cierra.
-_ETIQUETAS_SIN_CIERRE = frozenset({"br"})
-_ETIQUETA = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9-]*)(?=[\s/>])(?:[^<>\"']|\"[^\"]*\"|'[^']*')*>")
-_AUTOENLACE = re.compile(r"<(?:https?|mailto):[^<>\x00-\x20]*>", re.IGNORECASE)
-_PUEDE_ABRIR_HTML = re.compile(r"[A-Za-z/!?]")
+_ETIQUETA_PERMITIDA = re.compile(r"<(?:br[ \t]*/?|/?(?:sup|u|mark))>", re.IGNORECASE)
 # Una etiqueta sola en su línea abriría un bloque HTML (tipo 7 de CommonMark).
 _ETIQUETA_SOLA = re.compile(
     r"([ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*)(</?(?:"
@@ -116,25 +111,51 @@ _ETIQUETA_SOLA = re.compile(
     + r")>)[ \t]*"
 )
 
+# Lo que el escáner de `_escapar_estructura` mira: lo demás se copia en trozos.
+_ESPECIAL = re.compile(r"[\\$<\[\]\n]")
+_MACRO = re.compile(r"[A-Za-z]+")
+# Macros de MathJax que cargan algo, aplican estilos o definen otras macros. Se compara el
+# nombre entero: `\displaystyle` no es `\style`.
+_MACROS_PELIGROSAS = frozenset(
+    {
+        "href",
+        "url",
+        "require",
+        "class",
+        "cssid",
+        "style",
+        "csname",
+        "newcommand",
+        "renewcommand",
+        "providecommand",
+        "def",
+        "gdef",
+        "edef",
+        "xdef",
+        "let",
+    }
+)
+
+_PALABRAS_BLANCAS = " \t\n\f\v"
+
 
 def limpiar_respuesta(
     texto: object, *, caracteres_maximos: int = CARACTERES_MAXIMOS_POR_PAGINA
 ) -> str:
     """El Markdown de una página, limpio. Lanza `ErrorIA("ia-respuesta-no-valida")` si no es
-    texto o si el razonamiento del modelo no se cierra (respuesta cortada a medias)."""
-    if not isinstance(texto, str) or caracteres_maximos < 1:
+    texto, si el razonamiento del modelo no se cierra (respuesta cortada a medias) o si la
+    limpieza no se estabiliza. `ValueError` si el tope no es válido."""
+    if caracteres_maximos < 1:
+        raise ValueError("El tope de caracteres debe ser mayor que cero.")
+    if not isinstance(texto, str):
         raise ErrorIA("ia-respuesta-no-valida")
     texto = _normalizar(texto)
     texto = _quitar_razonamiento(texto)
     texto = _quitar_envoltorio(texto)
     # Primero un recorte grueso, para no trabajar con respuestas enormes.
     texto = _recortar(texto, caracteres_maximos)
-    texto = "\n".join(
-        _sin_lenguaje(bloque) if es_codigo else _sanear(bloque)
-        for es_codigo, bloque in _bloques(texto)
-    )
-    # Escapar alarga el texto: se recorta otra vez y se cierra la valla que quede abierta.
-    texto = _cerrar_vallas(_recortar(texto, caracteres_maximos)).strip("\n")
+    texto = _neutralizar(texto, caracteres_maximos)
+    texto = _cerrar_vallas(texto).strip("\n")
     return f"\\{texto}" if _PROPIEDADES.match(texto) else texto
 
 
@@ -148,49 +169,47 @@ def unir_paginas(paginas: list[str]) -> str:
     return f"{texto}\n" if texto else ""
 
 
+# --- Antes de mirar el Markdown ---------------------------------------------------------------
+
+
 def _normalizar(texto: str) -> str:
+    """Saltos de línea y caracteres de control, sin tocar los espacios de cada línea (puede ser
+    un bloque de código) y sin las líneas en blanco del principio y del final."""
     texto = texto.replace("\ufeff", "")
     texto = _SALTOS.sub("\n", texto)
     texto = _CONTROL.sub("", texto)
-    texto = "\n".join(linea.rstrip(" \t") for linea in texto.split("\n"))
-    return re.sub(r"\n{3,}", "\n\n", texto).strip("\n")
+    lineas = texto.split("\n")
+    primera = 0
+    while primera < len(lineas) and not lineas[primera].strip():
+        primera += 1
+    return "\n".join(lineas[primera:]).rstrip("\n")
 
 
 def _quitar_razonamiento(texto: str) -> str:
-    inicio = _RAZONAMIENTO.match(texto)
-    if inicio is None:
-        return texto
-    cierre = re.search(rf"</{inicio.group(1)}\s*>", texto, re.IGNORECASE)
-    if cierre is None:
-        # Cortada mientras razonaba: no hay respuesta.
-        raise ErrorIA("ia-respuesta-no-valida")
-    return texto[cierre.end() :].strip("\n")
-
-
-def _es_preambulo(linea: str) -> bool:
-    linea = linea.strip()
-    if not linea or len(linea) > 160:
-        return False
-    if _RECONOCIMIENTO.fullmatch(linea):
-        return True
-    if not _ARRANQUE.match(linea) or not _PALABRAS_DE_PREAMBULO.search(linea):
-        return False
-    return linea.endswith((":", ".", "!")) or "markdown" in linea.lower()
+    while True:
+        inicio = _APERTURA_RAZONAMIENTO.match(texto)
+        if inicio is None:
+            break
+        cierre = _CIERRE_RAZONAMIENTO.search(texto, inicio.end())
+        if cierre is None:
+            # Cortada mientras razonaba: no hay respuesta.
+            raise ErrorIA("ia-respuesta-no-valida")
+        texto = _normalizar(texto[cierre.end() :])
+    # Un cierre sin apertura (el modelo ya venía razonando): lo anterior es razonamiento.
+    cierre = _CIERRE_RAZONAMIENTO.search(texto)
+    if cierre is not None:
+        apertura = _ABRE_RAZONAMIENTO.search(texto)
+        if apertura is None or apertura.start() > cierre.start():
+            return _normalizar(texto[cierre.end() :])
+    return texto
 
 
 def _quitar_envoltorio(texto: str) -> str:
+    """La valla ```markdown que envuelve toda la respuesta y la despedida que la siga."""
     lineas = texto.split("\n")
-    # Preámbulo: hasta dos líneas («¡Claro!» y «Aquí tienes la página en Markdown:»).
-    for _ in range(2):
-        if lineas and _es_preambulo(lineas[0]):
-            lineas.pop(0)
-            while lineas and not lineas[0].strip():
-                lineas.pop(0)
-    if not lineas:
-        return ""
     apertura = _VALLA_ENVOLTORIO.fullmatch(lineas[0])
     if apertura is None:
-        return "\n".join(lineas)
+        return texto
     valla, lenguaje = apertura.group(1), apertura.group(2)
     cierre = _cierre_del_envoltorio(lineas, valla, lenguaje is not None)
     if cierre is None:
@@ -199,7 +218,7 @@ def _quitar_envoltorio(texto: str) -> str:
     resto = [linea for linea in lineas[cierre + 1 :] if linea.strip()]
     if resto and not (len(resto) <= 2 and all(_DESPEDIDA.match(linea.strip()) for linea in resto)):
         # Detrás del cierre hay contenido: no era un envoltorio.
-        return "\n".join(lineas)
+        return texto
     return "\n".join(lineas[1:cierre])
 
 
@@ -213,6 +232,9 @@ def _cierre_del_envoltorio(lineas: list[str], valla: str, con_lenguaje: bool) ->
     if not cierres:
         return None
     return cierres[-1] if con_lenguaje else cierres[0]
+
+
+# --- Bloques de código ---------------------------------------------------------------------
 
 
 def _es_cierre(linea: str, valla: str) -> bool:
@@ -274,6 +296,16 @@ def _cerrar_vallas(texto: str) -> str:
     return texto if valla is None else f"{texto}\n{valla}"
 
 
+def _sin_lenguaje(bloque: str) -> str:
+    """Un bloque de código con su valla de apertura sin lenguaje ni nada más. Lo demás, tal
+    cual: espacios finales y líneas en blanco incluidos."""
+    lineas = bloque.split("\n")
+    valla = _apertura(lineas[0])
+    if valla is not None:
+        lineas[0] = valla
+    return "\n".join(lineas)
+
+
 def _recortar(texto: str, caracteres_maximos: int) -> str:
     if len(texto) <= caracteres_maximos:
         return texto
@@ -283,253 +315,50 @@ def _recortar(texto: str, caracteres_maximos: int) -> str:
     return recortado[:salto] if salto > caracteres_maximos // 2 else recortado
 
 
-def _sin_lenguaje(bloque: str) -> str:
-    """Un bloque de código con su valla de apertura sin lenguaje ni nada más."""
-    lineas = bloque.split("\n")
-    valla = _apertura(lineas[0])
-    if valla is not None:
-        lineas[0] = valla
-    return "\n".join(lineas)
+# --- Neutralizar --------------------------------------------------------------------------------
 
 
-def _sanear(texto: str) -> str:
-    """Un trozo que no es código: vallas en otro contexto, imágenes, enlaces, HTML y lo que
+def _neutralizar(texto: str, caracteres_maximos: int) -> str:
+    """Repite `_una_vuelta` hasta que el texto no cambie. Si tras `_VUELTAS_MAXIMAS` sigue
+    cambiando, no se puede asegurar nada: la respuesta no vale."""
+    for _ in range(_VUELTAS_MAXIMAS):
+        nuevo = _recortar(_una_vuelta(texto), caracteres_maximos)
+        if nuevo == texto:
+            return texto
+        texto = nuevo
+    raise ErrorIA("ia-respuesta-no-valida")
+
+
+def _una_vuelta(texto: str) -> str:
+    return "\n".join(
+        _sin_lenguaje(bloque) if es_codigo else _sanear(bloque)
+        for es_codigo, bloque in _bloques(texto)
+    )
+
+
+def _sanear(bloque: str) -> str:
+    """Un trozo que no es código: enlaces a texto, todo corchete y `<` escapado, y lo que
     Obsidian ejecuta o enlaza."""
+    texto = _sin_enlaces(bloque)
+    texto = _escapar_estructura(texto)
     texto = "\n".join(
         _VALLA_EN_CONTEXTO.sub(lambda m: m.group(1) + "\\", linea, count=1)
         for linea in texto.split("\n")
     )
-    texto = _sin_imagenes(texto)
-    texto = _enlaces_seguros(texto)
-    texto = _DEFINICION.sub(
-        lambda m: m.group(1) + ("#" if _destino_peligroso(m.group(2)) else m.group(2)), texto
-    )
-    texto = _sin_enlaces_internos(texto)
-    texto = _CONSULTA_DE_DATAVIEW.sub(_escapar_consulta, texto)
-    texto = _escapar_html(texto)
-    return "\n".join(_sin_etiqueta_sola(linea) for linea in texto.split("\n"))
-
-
-# --- Imágenes y enlaces -----------------------------------------------------------------
-
-
-def _corchete_de_cierre(texto: str, inicio: int) -> int | None:
-    """Índice del `]` que cierra el `[` de `inicio`, con corchetes anidados y escapes."""
-    profundidad = 0
-    indice = inicio
-    while indice < len(texto) and indice - inicio < 2000:
-        caracter = texto[indice]
-        if caracter == "\\":
-            indice += 2
-            continue
-        if caracter == "[":
-            profundidad += 1
-        elif caracter == "]":
-            profundidad -= 1
-            if profundidad == 0:
-                return indice
-        indice += 1
-    return None
-
-
-def _destino(texto: str, inicio: int) -> tuple[int, int, int] | None:
-    """Tras `](`: (inicio del destino, fin del destino, fin del enlace tras el `)`).
-
-    Admite `<destino>`, paréntesis equilibrados, escapes y un título entre comillas o
-    paréntesis. `None` si no es un destino de enlace bien formado.
-    """
-    indice = inicio
-    longitud = len(texto)
-    indice = _saltar_espacios(texto, indice)
-    desde = indice
-    if indice < longitud and texto[indice] == "<":
-        fin = texto.find(">", indice)
-        if fin == -1 or "\n" in texto[indice:fin]:
-            return None
-        hasta = fin + 1
-        indice = hasta
-    else:
-        profundidad = 0
-        while indice < longitud:
-            caracter = texto[indice]
-            if caracter == "\\":
-                indice += 2
+    texto = _sin_consultas_de_dataview(texto)
+    lineas: list[str] = []
+    en_blanco = False
+    for linea in texto.split("\n"):
+        linea = linea.rstrip(" \t")
+        if not linea:
+            if en_blanco:
                 continue
-            if caracter in " \t\n" or ord(caracter) < 0x20:
-                break
-            if caracter == "(":
-                profundidad += 1
-            elif caracter == ")":
-                if profundidad == 0:
-                    break
-                profundidad -= 1
-            indice += 1
-        hasta = min(indice, longitud)
-        indice = hasta
-    indice = _saltar_espacios(texto, indice)
-    if indice < longitud and texto[indice] in "\"'(":
-        cierre = {'"': '"', "'": "'", "(": ")"}[texto[indice]]
-        fin = indice + 1
-        while fin < longitud and texto[fin] != cierre:
-            fin += 2 if texto[fin] == "\\" else 1
-        if fin >= longitud:
-            return None
-        indice = _saltar_espacios(texto, fin + 1)
-    if indice < longitud and texto[indice] == ")":
-        return desde, hasta, indice + 1
-    return None
-
-
-def _saltar_espacios(texto: str, indice: int) -> int:
-    """Espacios y tabuladores, y como mucho un salto de línea."""
-    salto = False
-    while indice < len(texto) and texto[indice] in " \t\n":
-        if texto[indice] == "\n":
-            if salto:
-                break
-            salto = True
-        indice += 1
-    return indice
-
-
-def _url(destino: str) -> str:
-    """El destino como lo leería un navegador: sin `<>`, sin escapes de Markdown ni entidades
-    HTML, sin espacios ni caracteres de control (`java\\tscript:` también es `javascript:`)."""
-    if destino.startswith("<") and destino.endswith(">"):
-        destino = destino[1:-1]
-    destino = html.unescape(_ESCAPE_MARKDOWN.sub(r"\1", destino))
-    return _INVISIBLES_EN_URL.sub("", destino).lower()
-
-
-def _destino_peligroso(destino: str, *, solo_esquema: bool = False) -> bool:
-    """Un esquema que no es http, https, mailto ni tel; y, salvo con `solo_esquema`, una ruta
-    (también `//servidor`): el PDF no tiene a qué enlazar que no sea una dirección o un ancla."""
-    url = _url(destino)
-    esquema = _ESQUEMA.match(url)
-    if esquema is not None:
-        return esquema.group(1) not in _ESQUEMAS_PERMITIDOS
-    return not solo_esquema and bool(url) and not url.startswith("#")
-
-
-def _sin_imagenes(texto: str) -> str:
-    """`![texto](destino)` pasa a ser solo su texto; cualquier otro `![` se escapa (`\\![`),
-    con lo que deja de ser una imagen y como mucho queda un enlace."""
-    partes: list[str] = []
-    posicion = 0
-    for imagen in _IMAGEN.finditer(texto):
-        inicio = imagen.end() - 1  # el `[`
-        if imagen.start() < posicion:
-            continue
-        cierre = _corchete_de_cierre(texto, inicio)
-        if cierre is None or texto[cierre + 1 : cierre + 2] != "(":
-            continue
-        destino = _destino(texto, cierre + 2)
-        if destino is None:
-            continue
-        partes.append(texto[posicion : imagen.start()] + imagen.group(1))
-        partes.append(texto[inicio + 1 : cierre])
-        posicion = destino[2]
-    partes.append(texto[posicion:])
-    texto = "".join(partes)
-    return _IMAGEN.sub(lambda m: m.group(1) + "\\![", texto)
-
-
-def _enlaces_seguros(texto: str) -> str:
-    """En cada `](destino)`, un destino con un esquema no permitido, o que es una ruta, pasa a
-    ser `#`."""
-    partes: list[str] = []
-    posicion = 0
-    while True:
-        encontrado = texto.find("](", posicion)
-        if encontrado == -1:
-            break
-        destino = _destino(texto, encontrado + 2)
-        bien_formado = destino is not None
-        if destino is None:
-            # Sin forma de destino: se mira igualmente lo que sigue hasta un espacio o `)`.
-            fin = encontrado + 2
-            while fin < len(texto) and texto[fin] not in " \t\n)":
-                fin += 1
-            destino = (encontrado + 2, fin, fin)
-        desde, hasta, _ = destino
-        partes.append(texto[posicion:desde])
-        valor = texto[desde:hasta]
-        # Sin forma de destino no es un enlace para CommonMark: solo se vigila el esquema.
-        partes.append("#" if _destino_peligroso(valor, solo_esquema=not bien_formado) else valor)
-        posicion = hasta
-    partes.append(texto[posicion:])
-    return "".join(partes)
-
-
-# --- Obsidian ---------------------------------------------------------------------------
-
-
-def _sin_enlaces_internos(texto: str) -> str:
-    """Escapa los `[` de cada `[[`: `[[nota]]` y `![[archivo]]` son enlaces e inserciones de
-    Obsidian, y el modo Rápido escapa todos los `[`. Con un `[` ya escapado al lado, el otro
-    también: así no queda ningún par de corchetes seguidos sin escapar."""
-
-    def escapar(encontrado: re.Match[str]) -> str:
-        barras = encontrado.group(1)
-        corchete = encontrado.end() - 1
-        seguido = texto[corchete + 1 : corchete + 2] == "["
-        detras = not barras and corchete > 0 and texto[corchete - 1] == "["
-        if (seguido or detras) and len(barras) % 2 == 0:
-            return f"{barras}\\["
-        return encontrado.group(0)
-
-    return _CORCHETE.sub(escapar, texto)
-
-
-def _escapar_consulta(encontrado: re.Match[str]) -> str:
-    """Escapa cada acento grave de una serie que abre `= …` o `$= …`, el código en línea que
-    Dataview ejecuta. Si el primero ya estaba escapado (barras impares), lo deja. Sin mirar
-    dónde cierra cada span: da igual cómo empareje los acentos quien lo pinte."""
-    barras, acentos = encontrado.groups()
-    primero = "`" if len(barras) % 2 else "\\`"
-    return barras + primero + "\\`" * (len(acentos) - 1)
-
-
-# --- HTML -------------------------------------------------------------------------------
-
-
-def _etiqueta_permitida(etiqueta: re.Match[str]) -> bool:
-    """Una de `ETIQUETAS_PERMITIDAS`: `<br>` y `<br/>` (sin cierre `</br>`) y, para las demás,
-    `<x>` y `</x>` (sin `<x/>`, que quedaría abierta)."""
-    nombre = etiqueta.group(2).lower()
-    if nombre not in ETIQUETAS_PERMITIDAS:
-        return False
-    autocerrada = etiqueta.group(0).endswith("/>")
-    if nombre in _ETIQUETAS_SIN_CIERRE:
-        return not etiqueta.group(1)
-    return not autocerrada
-
-
-def _escapar_html(texto: str) -> str:
-    partes: list[str] = []
-    posicion = 0
-    while True:
-        menor = texto.find("<", posicion)
-        if menor == -1:
-            break
-        partes.append(texto[posicion:menor])
-        autoenlace = _AUTOENLACE.match(texto, menor)
-        etiqueta = _ETIQUETA.match(texto, menor)
-        if autoenlace is not None:
-            partes.append(autoenlace.group(0))
-            posicion = autoenlace.end()
-        elif etiqueta is not None and _etiqueta_permitida(etiqueta):
-            # Sin atributos: ni `on…=`, ni `style`, ni `src`.
-            partes.append(f"<{etiqueta.group(1)}{etiqueta.group(2).lower()}>")
-            posicion = etiqueta.end()
-        elif _PUEDE_ABRIR_HTML.match(texto, menor + 1):
-            partes.append("&lt;")
-            posicion = menor + 1
+            en_blanco = True
         else:
-            partes.append("<")
-            posicion = menor + 1
-    partes.append(texto[posicion:])
-    return "".join(partes)
+            en_blanco = False
+            linea = _sin_etiqueta_sola(linea)
+        lineas.append(linea)
+    return "\n".join(lineas)
 
 
 def _sin_etiqueta_sola(linea: str) -> str:
@@ -537,3 +366,184 @@ def _sin_etiqueta_sola(linea: str) -> str:
     if sola is None:
         return linea
     return f"{sola.group(1)}&lt;{sola.group(2)[1:]}"
+
+
+# --- Imágenes y enlaces: a texto ---------------------------------------------------------------
+
+
+def _url(destino: str) -> str:
+    """El destino como lo leería un navegador: sin escapes de Markdown ni entidades HTML, sin
+    espacios ni caracteres de control (`java\\tscript:` también es `javascript:`)."""
+    destino = html.unescape(_ESCAPE_MARKDOWN.sub(r"\1", destino))
+    return _INVISIBLES_EN_URL.sub("", destino).lower()
+
+
+def _destino_de(contenido: str) -> str:
+    """El destino de `(destino "título")`: la primera palabra, sin `<>`."""
+    contenido = contenido.strip()
+    if contenido.startswith("<"):
+        fin = contenido.find(">")
+        return contenido[1:fin] if fin > 0 else ""
+    palabras = contenido.split(None, 1)
+    return palabras[0] if palabras else ""
+
+
+def _destino_visible(destino: str) -> bool:
+    """Si el destino se puede enseñar como texto: http, https o mailto, y sin corchetes (un
+    enlace metido dentro de otro)."""
+    if "[" in destino or "]" in destino:
+        return False
+    esquema = _ESQUEMA.match(_url(destino))
+    return esquema is not None and esquema.group(1) in _ESQUEMAS_PERMITIDOS
+
+
+def _enlace_a_texto(encontrado: re.Match[str]) -> str:
+    texto = encontrado.group(1)
+    destino = _destino_de(encontrado.group(2))
+    if not _destino_visible(destino):
+        return texto
+    if not texto.strip() or texto.strip() == destino:
+        return destino
+    return f"{texto} ({destino})"
+
+
+def _sin_enlaces(texto: str) -> str:
+    """`![alt](destino)` pasa a ser su `alt` y `[texto](destino)`, `texto (destino)` o solo
+    `texto`. Es una comodidad: la barrera es `_escapar_estructura`."""
+    texto = _IMAGEN.sub(lambda m: m.group(1), texto)
+    return _ENLACE.sub(_enlace_a_texto, texto)
+
+
+# --- Escapar la sintaxis ---------------------------------------------------------------------
+
+
+def _escapar_estructura(texto: str) -> str:
+    """Escapa todo `[`, `]` y `<` que no lo esté (salvo las etiquetas permitidas), quita la
+    barra a las macros de MathJax peligrosas y sigue por dónde van las fórmulas `$…$` y
+    `$$…$$`, donde `<`, `[` y `]` se escriben de otra forma. Una sola pasada.
+
+    Una barra escapa el carácter siguiente, así que `\\[` ya está escapado y `\\\\[` no."""
+    salida: list[str] = []
+    largo = len(texto)
+    posicion = 0
+    formula: str | None = None  # `$` (en línea), `$$` (en bloque) o `None`
+    sin_cierre_doble = False
+    while posicion < largo:
+        encontrado = _ESPECIAL.search(texto, posicion)
+        if encontrado is None:
+            salida.append(texto[posicion:])
+            break
+        indice = encontrado.start()
+        salida.append(texto[posicion:indice])
+        caracter = texto[indice]
+        posicion = indice + 1
+        if caracter == "\\":
+            posicion = _barra(texto, indice, salida, formula is not None)
+        elif caracter == "\n":
+            salida.append(caracter)
+            if formula == "$":
+                formula = None
+        elif caracter == "[":
+            salida.append(_en_formula("lbrack", texto, posicion) if formula else "\\[")
+        elif caracter == "]":
+            salida.append(_en_formula("rbrack", texto, posicion) if formula else "\\]")
+        elif caracter == "<":
+            etiqueta = None if formula else _ETIQUETA_PERMITIDA.match(texto, indice)
+            if etiqueta is None:
+                salida.append(_en_formula("lt", texto, posicion) if formula else "&lt;")
+            else:
+                salida.append(_etiqueta_canonica(etiqueta.group(0)))
+                posicion = etiqueta.end()
+        else:  # `$`
+            doble = texto.startswith("$$", indice)
+            if formula is None:
+                if doble:
+                    # Solo es una fórmula si se cierra más adelante.
+                    if not sin_cierre_doble and texto.find("$$", indice + 2) == -1:
+                        sin_cierre_doble = True
+                    if not sin_cierre_doble:
+                        formula = "$$"
+                    salida.append("$$")
+                    posicion = indice + 2
+                else:
+                    siguiente = texto[indice + 1 : indice + 2]
+                    if siguiente and siguiente not in _PALABRAS_BLANCAS and siguiente != "$":
+                        formula = "$"
+                    salida.append("$")
+            elif formula == "$$":
+                salida.append("$$" if doble else "$")
+                if doble:
+                    formula = None
+                    posicion = indice + 2
+            else:
+                anterior = texto[indice - 1 : indice]
+                siguiente = texto[indice + 1 : indice + 2]
+                if anterior not in _PALABRAS_BLANCAS and not siguiente.isdigit():
+                    formula = None
+                salida.append("$")
+    return "".join(salida)
+
+
+def _etiqueta_canonica(etiqueta: str) -> str:
+    nombre = etiqueta.strip("<>/ \t").lower()
+    if nombre.startswith("br"):
+        return "<br>"
+    return f"</{nombre}>" if etiqueta.startswith("</") else f"<{nombre}>"
+
+
+def _en_formula(macro: str, texto: str, siguiente: int) -> str:
+    """`\\lt`, `\\lbrack` o `\\rbrack`, con un espacio detrás solo si lo que sigue es una letra
+    (si no, el nombre de la macro la incluiría). Sin él, un `$` que cierra la fórmula no queda
+    detrás de un espacio, que los renderizadores no admiten."""
+    letra = texto[siguiente : siguiente + 1]
+    return f"\\{macro} " if letra.isascii() and letra.isalpha() else f"\\{macro}"
+
+
+def _barra(texto: str, indice: int, salida: list[str], en_formula: bool) -> int:
+    """Una barra y lo que escapa (o la macro que empieza); devuelve dónde seguir."""
+    siguiente = texto[indice + 1 : indice + 2]
+    if not siguiente:
+        salida.append("\\")
+        return indice + 1
+    if siguiente.isascii() and siguiente.isalpha():
+        macro = _MACRO.match(texto, indice + 1)
+        assert macro is not None
+        nombre = macro.group(0)
+        if nombre.lower() in _MACROS_PELIGROSAS or nombre.lower().startswith("html"):
+            salida.append(nombre)
+        else:
+            salida.append(f"\\{nombre}")
+        return macro.end()
+    if siguiente == "<":
+        salida.append(_en_formula("lt", texto, indice + 2) if en_formula else "&lt;")
+    elif en_formula and siguiente == "[":
+        salida.append(_en_formula("lbrack", texto, indice + 2))
+    elif en_formula and siguiente == "]":
+        salida.append(_en_formula("rbrack", texto, indice + 2))
+    else:
+        salida.append(f"\\{siguiente}")
+    return indice + 2
+
+
+def _sin_consultas_de_dataview(texto: str) -> str:
+    """Escapa cada acento grave de una serie que abre `= …` o `$= …`, el código en línea que
+    Dataview ejecuta. Si el primero ya estaba escapado (barras impares), lo deja. Sin mirar
+    dónde cierra cada span: da igual cómo empareje los acentos quien lo pinte."""
+    partes: list[str] = []
+    posicion = 0
+    for serie in re.finditer(r"`+", texto):
+        inicio, fin = serie.span()
+        resto = fin
+        while resto < len(texto) and texto[resto] in _PALABRAS_BLANCAS:
+            resto += 1
+        if not (texto.startswith("=", resto) or texto.startswith("$=", resto)):
+            continue
+        barras = 0
+        while inicio - barras > 0 and texto[inicio - barras - 1] == "\\":
+            barras += 1
+        partes.append(texto[posicion:inicio])
+        primero = "`" if barras % 2 else "\\`"
+        partes.append(primero + "\\`" * (fin - inicio - 1))
+        posicion = fin
+    partes.append(texto[posicion:])
+    return "".join(partes)

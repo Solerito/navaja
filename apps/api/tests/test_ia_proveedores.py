@@ -479,7 +479,12 @@ def test_el_error_sobrevive_a_pickle_con_su_estado() -> None:
 
 def test_el_proveedor_exige_la_clave_en_un_secreto() -> None:
     with pytest.raises(ValueError):
-        ProveedorNvidia(CLAVE)  # type: ignore[arg-type]
+        ProveedorNvidia(
+            CLAVE,  # type: ignore[arg-type]
+            url_base="http://127.0.0.1:1/v1",
+            modelo="org/modelo",
+            tiempo_pagina_s=5,
+        )
 
 
 # --- La página -----------------------------------------------------------------------------

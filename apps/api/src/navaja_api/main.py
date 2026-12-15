@@ -1,5 +1,6 @@
 """Aplicación FastAPI de Navaja."""
 
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -9,12 +10,29 @@ from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp
 
 from navaja_api.config import Config, leer_config, retirar_claves_del_entorno
+from navaja_api.seguridad.aislamiento import AislamientoNoDisponible
 from navaja_api.seguridad.errores import CapturarErrores
 from navaja_api.seguridad.proceso import impedir_volcados
 from navaja_api.trabajos import rutas as rutas_trabajos
 from navaja_api.trabajos.bitacora import configurar_bitacora
 from navaja_api.trabajos.estados import CodigoErrorApi
 from navaja_api.trabajos.gestor import GestorTrabajos
+
+
+def exigir_volcados_impedidos(config: Config, impedidos: bool, sistema: str = sys.platform) -> None:
+    """En Linux, con alguna clave de IA configurada, la API no arranca si no ha podido marcarse
+    como no volcable (`impedir_volcados`).
+
+    Quitar las claves del entorno (`retirar_claves_del_entorno`) no basta: `/proc/<pid>/environ`
+    sigue mostrando el bloque original, y solo el no volcable impide que lo lea otro proceso del
+    mismo usuario. Mensaje fijo: sin la clave ni nada que venga de fuera.
+    """
+    if sistema == "linux" and config.ia.con_clave and not impedidos:
+        raise AislamientoNoDisponible(
+            "No se ha podido marcar el servidor como no volcable y hay claves del proveedor de "
+            "IA: su entorno quedaría a la vista de otros procesos del mismo usuario."
+        )
+
 
 _CODIGOS_HTTP: dict[int, CodigoErrorApi] = {
     404: "ruta-no-encontrada",
@@ -57,9 +75,11 @@ def crear_app(config: Config | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def ciclo_de_vida(app: FastAPI) -> AsyncIterator[None]:
-        impedir_volcados()
+        volcados_impedidos = impedir_volcados()
         configurar_bitacora()
-        gestor = GestorTrabajos(config or leer_config())
+        configuracion = config or leer_config()
+        exigir_volcados_impedidos(configuracion, volcados_impedidos)
+        gestor = GestorTrabajos(configuracion)
         # Ya leídas: que no las hereden los procesos de los trabajos.
         retirar_claves_del_entorno()
         # Borra lo que quedara de otra ejecución y arranca la cola y la limpieza periódica.

@@ -5,6 +5,7 @@ Los valores por defecto son los de `docs/arquitectura.md`. Un valor mal escrito
 para el arranque: es mejor no levantar el servidor que levantarlo con otro límite.
 """
 
+import math
 import os
 import re
 import tempfile
@@ -137,15 +138,23 @@ class ConfigIA:
             raise ValueError("NAVAJA_NVIDIA_MODELO no es un nombre de modelo válido.")
         if not _MODELO_GEMINI.fullmatch(self.gemini_modelo):
             raise ValueError("NAVAJA_GEMINI_MODELO no es un nombre de modelo válido.")
-        if self.tiempo_pagina_s <= 0 or self.tiempo_total_s <= 0:
-            raise ValueError("Los tiempos máximos del proveedor de IA deben ser mayores que cero.")
+        for tiempo in (self.tiempo_pagina_s, self.tiempo_total_s):
+            # `nan` no es mayor ni menor que nada: pasaría la comparación y no vencería nunca.
+            if not math.isfinite(tiempo) or tiempo <= 0:
+                raise ValueError(
+                    "Los tiempos máximos del proveedor de IA deben ser números mayores que cero."
+                )
         if self.tiempo_pagina_s > self.tiempo_total_s:
             raise ValueError("El tiempo de una página no puede pasar del tiempo total.")
 
     @property
     def con_clave(self) -> bool:
-        """Si hay alguna clave, es decir, si el modo Preciso se ofrece."""
-        return self.nvidia_clave is not None or self.gemini_clave is not None
+        """Si el modo Preciso se ofrece: hay clave del principal o de la reserva. La clave de
+        un proveedor que no es ni uno ni otro (`reserva` en `None` y solo la clave del otro) no
+        se usa nunca, así que no cuenta. `modo_preciso_disponible` es esta misma regla."""
+        claves = {"nvidia": self.nvidia_clave, "gemini": self.gemini_clave}
+        usados = [self.principal] + ([] if self.reserva is None else [self.reserva])
+        return any(claves[nombre] is not None for nombre in usados)
 
 
 @dataclass(frozen=True)
@@ -213,12 +222,16 @@ def _entero(entorno: Mapping[str, str], nombre: str, por_defecto: int) -> int:
 
 
 def _proveedor(
-    entorno: Mapping[str, str], nombre: str, por_defecto: NombreProveedor | None
+    entorno: Mapping[str, str],
+    nombre: str,
+    por_defecto: NombreProveedor | None,
+    *,
+    admite_ninguno: bool = False,
 ) -> NombreProveedor | None:
     texto = entorno.get(nombre, "").strip().lower()
     if not texto:
         return por_defecto
-    if texto == "ninguno" and nombre == "NAVAJA_IA_RESERVA":
+    if texto == "ninguno" and admite_ninguno:
         return None
     for proveedor in PROVEEDORES:
         if texto == proveedor:
@@ -249,7 +262,7 @@ def leer_config_ia(entorno: Mapping[str, str] | None = None) -> ConfigIA:
     otro: NombreProveedor = "gemini" if principal == "nvidia" else "nvidia"
     return ConfigIA(
         principal=principal,
-        reserva=_proveedor(entorno, "NAVAJA_IA_RESERVA", otro),
+        reserva=_proveedor(entorno, "NAVAJA_IA_RESERVA", otro, admite_ninguno=True),
         nvidia_clave=_clave(entorno, "NAVAJA_NVIDIA_CLAVE"),
         nvidia_url=_texto(entorno, "NAVAJA_NVIDIA_URL", NVIDIA_URL_POR_DEFECTO),
         nvidia_modelo=_texto(entorno, "NAVAJA_NVIDIA_MODELO", NVIDIA_MODELO_POR_DEFECTO),

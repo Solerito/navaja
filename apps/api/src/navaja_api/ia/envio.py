@@ -10,6 +10,7 @@ contenido de las páginas ni la respuesta.
 """
 
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -49,8 +50,8 @@ def convertir_paginas(
     - Un fallo del proveedor o de la limpieza lanza su `ErrorIA`: no se devuelve un documento
       a medias.
     """
-    if tiempo_maximo_s <= 0:
-        raise ValueError("El tiempo máximo debe ser mayor que cero.")
+    if not math.isfinite(tiempo_maximo_s) or tiempo_maximo_s <= 0:
+        raise ValueError("El tiempo máximo debe ser un número mayor que cero.")
     total = len(paginas)
     inicio = time.monotonic()
     limite = inicio + tiempo_maximo_s
