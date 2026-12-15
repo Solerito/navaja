@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type CodigoError, ErrorHerramienta } from "@/herramientas/contrato";
 import { textos } from "@/textos/es";
@@ -11,8 +13,8 @@ import {
 } from "./cliente-api";
 
 const ID = `${"a".repeat(40)}_-9`;
-// Hoy no hay herramientas de servidor en la web: cualquier id del registro sirve para el cliente.
-const HERRAMIENTA = "ejemplo-navegador";
+// Cualquier id del registro sirve para el cliente; se usa una de servidor.
+const HERRAMIENTA = "comprimir";
 
 function json(cuerpo: unknown, estado = 200): Response {
   return new Response(JSON.stringify(cuerpo), {
@@ -48,6 +50,11 @@ describe("traducir lo que manda el servidor", () => {
     "sin-archivos",
     "no-es-pdf",
     "demasiado-grande",
+    "demasiadas-paginas",
+    "pdf-protegido",
+    "pdf-danado",
+    "sin-paginas",
+    "pdf-escaneado",
     "opciones-no-validas",
     "tiempo-agotado",
     "subida-lenta",
@@ -56,6 +63,34 @@ describe("traducir lo que manda el servidor", () => {
   ] as const)("acepta %s", (codigo) => {
     expect(traducirCodigo(codigo)).toBe(codigo);
     expect(textos.errores[codigo]).toBeTruthy();
+  });
+
+  it("acepta todos los códigos de error de las herramientas del servidor", () => {
+    const tipos = readFileSync(
+      join(
+        import.meta.dirname,
+        "../../../api/src/navaja_api/herramientas/tipos.py",
+      ),
+      "utf8",
+    );
+    const cuerpo = /^CodigoError = Literal\[([^\]]*)\]/m.exec(tipos)?.[1];
+    const servidor = [...(cuerpo ?? "").matchAll(/"([^"]+)"/g)].map(
+      (m) => m[1],
+    );
+    expect(servidor).toContain("pdf-protegido");
+    for (const codigo of servidor) {
+      expect(traducirCodigo(codigo), codigo).toBe(codigo);
+    }
+  });
+
+  it.each([
+    "PDF-PROTEGIDO",
+    "pdf_danado",
+    "pdf-dañado",
+    "sin-paginas ",
+    "demasiadas-páginas",
+  ])("una variante de un código nuevo (%s) es «desconocido»", (valor) => {
+    expect(traducirCodigo(valor)).toBe("desconocido");
   });
 
   it.each([
@@ -214,6 +249,54 @@ describe("consultarEstado", () => {
       donde: "servidor",
       codigo: "tiempo-agotado",
     });
+  });
+
+  it.each(["pdf-protegido", "pdf-danado", "demasiadas-paginas", "sin-paginas"])(
+    "traduce el error de validación %s del estado",
+    async (codigo) => {
+      simularFetch(json({ estado: "error", donde: "servidor", codigo }));
+      const estado = await consultarEstado(ID);
+      expect(estado.estado === "error" && estado.codigo).toBe(codigo);
+    },
+  );
+
+  it("acepta el aviso firma-invalidada y rechaza uno parecido", async () => {
+    simularFetch(
+      json({
+        estado: "terminado",
+        donde: "servidor",
+        progreso: null,
+        aviso: "firma-invalidada",
+      }),
+    );
+    const estado = await consultarEstado(ID);
+    expect(estado.estado === "terminado" && estado.aviso).toBe(
+      "firma-invalidada",
+    );
+    simularFetch(
+      json({ estado: "terminado", donde: "servidor", aviso: "firma-invalida" }),
+    );
+    expect(await codigoDe(consultarEstado(ID))).toBe("desconocido");
+  });
+
+  it("acepta el aviso paginas-escaneadas y el error pdf-escaneado", async () => {
+    simularFetch(
+      json({
+        estado: "terminado",
+        donde: "servidor",
+        progreso: null,
+        aviso: "paginas-escaneadas",
+      }),
+    );
+    const estado = await consultarEstado(ID);
+    expect(estado.estado === "terminado" && estado.aviso).toBe(
+      "paginas-escaneadas",
+    );
+    simularFetch(
+      json({ estado: "error", donde: "servidor", codigo: "pdf-escaneado" }),
+    );
+    const error = await consultarEstado(ID);
+    expect(error.estado === "error" && error.codigo).toBe("pdf-escaneado");
   });
 
   it("un código de error desconocido en el estado es «desconocido»", async () => {

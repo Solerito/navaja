@@ -20,6 +20,7 @@ class EjemploServidor:
         limites=Limites(tamano_maximo_bytes=50 * 1024 * 1024, paginas_maximas=300),
     )
     tipo_opciones = Opciones
+    programas: tuple[str, ...] = ()
 
     def ejecutar(
         self, archivos: list[Path], carpeta_trabajo: Path, opciones: Opciones

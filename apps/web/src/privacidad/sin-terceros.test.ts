@@ -98,4 +98,25 @@ describe("privacidad del build", () => {
       expect(externas).toEqual([]);
     },
   );
+
+  // La CSP de Caddy (`img-src 'self' blob:`) no deja imágenes `data:`: el
+  // HTML y el CSS de la web no pueden usarlas.
+  it.skipIf(!hayBuild && !enCI)(
+    "el HTML y el CSS generados no usan recursos data: (necesita `npm run build`)",
+    () => {
+      expect(hayBuild).toBe(true);
+      const conData = listarArchivos(carpetaBuild, [".html", ".css"]).flatMap(
+        (ruta) => {
+          const contenido = readFileSync(ruta, "utf8");
+          const recursos = ruta.endsWith(".css")
+            ? recursosDeCss(contenido)
+            : recursosDeHtml(contenido);
+          return recursos
+            .filter((recurso) => /^\s*data:/i.test(recurso))
+            .map((recurso) => `${relative(carpetaBuild, ruta)}: ${recurso}`);
+        },
+      );
+      expect(conData).toEqual([]);
+    },
+  );
 });

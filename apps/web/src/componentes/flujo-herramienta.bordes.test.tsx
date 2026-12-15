@@ -15,7 +15,7 @@ import {
   type HerramientaNavegador,
   type Resultado,
 } from "@/herramientas/contrato";
-import { ejemploNavegador } from "@/herramientas/ejemplo-navegador";
+import { herramientaDePrueba as ejemploNavegador } from "@/herramientas/pruebas/herramienta-de-prueba";
 import { crearPdfDePrueba } from "@/herramientas/pruebas/pdf-de-prueba";
 import { textos } from "@/textos/es";
 import { Flujo } from "./flujo-herramienta";
@@ -122,9 +122,8 @@ describe("flujo: ejecutar", () => {
       name: textos.flujo.progreso,
     })) as HTMLProgressElement;
     await waitFor(() => expect(barra.getAttribute("value")).toBe("0.4"));
-    expect(screen.getByRole("status").textContent).toBe(
-      textos.flujo.procesando,
-    );
+    // «Procesando…» lo lee el foco: la región de estado no lo repite.
+    expect(screen.getByRole("status").textContent).toBe("");
     await act(async () => fin.resolver(resultadoDe()));
   });
 

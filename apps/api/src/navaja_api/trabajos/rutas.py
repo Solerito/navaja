@@ -101,9 +101,10 @@ async def crear_trabajo(request: Request) -> Response:
         return _rechazo(herramienta, declarado, 413, "demasiado-grande")
 
     try:
-        id_trabajo, entrada = gestor.reservar(limite)
+        id_trabajo, entrada = gestor.reservar(limite, herramienta.ficha.limites.tiempo_maximo_s)
     except (ColaLlena, OSError):
-        # Sin hueco en la cola, sin presupuesto o sin sitio para crear la carpeta.
+        # Sin hueco en la cola, sin presupuesto, sin tiempo para procesarlo antes de que
+        # caduque o sin sitio para crear la carpeta.
         return _rechazo(herramienta, max(declarado or 0, 0), 503, "cola-llena")
     try:
         async with asyncio.timeout(gestor.config.tiempo_subida_s):
@@ -142,11 +143,14 @@ async def crear_trabajo(request: Request) -> Response:
 
 
 def _estado(trabajo: Trabajo) -> dict[str, object]:
+    resultado = trabajo.resultado
     return {
         "estado": trabajo.estado,
         "donde": trabajo.donde,
         "progreso": trabajo.progreso,
         "codigo": trabajo.codigo,
+        # Solo con el trabajo terminado: lo que la web debe explicar junto al resultado.
+        "aviso": resultado.aviso if trabajo.estado == "terminado" and resultado else None,
     }
 
 
@@ -165,6 +169,18 @@ async def consultar_trabajo(request: Request, id_trabajo: str) -> Response:
     if trabajo is None:
         return _error(404, "trabajo-no-encontrado")
     return JSONResponse(_estado(trabajo), headers=_SIN_CACHE)
+
+
+@router.delete("/{id_trabajo}")
+async def cancelar_trabajo(request: Request, id_trabajo: str) -> Response:
+    """Para el trabajo si sigue en marcha y borra su carpeta, también con el resultado listo.
+    Lo usa el botón de cancelar de la web. Con la descarga empezada ya no lo encuentra: la
+    propia descarga lo borra al terminar."""
+    trabajo = _buscar(request, id_trabajo)
+    if trabajo is None:
+        return _error(404, "trabajo-no-encontrado")
+    _gestor(request).borrar(trabajo.id)
+    return Response(status_code=204, headers=_SIN_CACHE)
 
 
 class DescargaUnica(FileResponse):

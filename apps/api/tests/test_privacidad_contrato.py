@@ -21,7 +21,9 @@ def test_los_registros_no_contienen_el_nombre_del_archivo(
     pdf_de_prueba: CrearPdf,
     carpeta_trabajo: Path,
     caplog: pytest.LogCaptureFixture,
+    requerir_programas: Callable[[object], None],
 ) -> None:
+    requerir_programas(herramienta)
     archivos = [
         pdf_de_prueba(f"{NOMBRE}.pdf" if i == 0 else f"{NOMBRE}-{i}.pdf")
         for i in range(herramienta.ficha.entrada.minimo_archivos)

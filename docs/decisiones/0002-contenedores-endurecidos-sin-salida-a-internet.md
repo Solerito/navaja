@@ -1,6 +1,6 @@
 # 0002. Contenedores endurecidos y sin salida a internet
 
-Estado: propuesta en la tarea 05 (pull request en revisión).
+Estado: aceptada en la tarea 05 (pull request #5).
 
 ## Contexto
 

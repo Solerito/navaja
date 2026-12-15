@@ -1,7 +1,7 @@
 """Intentos de romper el sistema de trabajos: cuerpos que mienten, subidas cortadas, opciones
 raras, ids extraños, descargas dobles, caducidad en pleno proceso y procesos que se quedan vivos.
 
-Algunas peticiones se hacen a nivel ASGI (sin httpx) para poder mandar un `Content-Length` que
+Algunas peticiones se hacen a nivel ASGI (sin httpx2) para poder mandar un `Content-Length` que
 no coincide con el cuerpo, cortar la subida a medias o mantener dos subidas a la vez.
 """
 
@@ -123,7 +123,7 @@ def _registros(caplog: pytest.LogCaptureFixture) -> str:
     return "\n".join(
         f"{r.name} {r.getMessage()}"
         for r in caplog.records
-        if not r.name.startswith(("httpx", "httpcore"))
+        if not r.name.startswith(("httpx2", "httpcore2"))
     )
 
 
@@ -514,7 +514,7 @@ def test_un_id_casi_igual_al_de_un_trabajo_no_lo_encuentra(cliente: TestClient, 
 @pytest.mark.parametrize(
     ("cuerpo", "esperado"),
     [
-        (b"%PDF-", "terminado"),
+        (b"%PDF-", "pdf-danado"),
         (b" %PDF-1.4\n", "no-es-pdf"),
         (b"\x00%PDF-1.4\n", "no-es-pdf"),
         (b"%pdf-1.4\n", "no-es-pdf"),
@@ -532,10 +532,13 @@ def test_la_cabecera_pdf_se_exige_en_el_byte_cero(
     assert (estado["codigo"] or estado["estado"]) == esperado
 
 
-def test_un_pdf_truncado_hoy_se_acepta(cliente: TestClient, pdf: bytes) -> None:
-    """Sin contar páginas (tarea 11) solo se mira la cabecera: un PDF cortado pasa."""
+def test_un_pdf_truncado_que_no_se_puede_reparar_es_pdf_danado(
+    cliente: TestClient, pdf: bytes
+) -> None:
+    """Cortado por la mitad, al PDF de las pruebas (relleno al principio) solo le queda la
+    cabecera y el comentario: qpdf no encuentra nada que reparar."""
     respuesta = cliente.post(URL, content=pdf[: len(pdf) // 2], headers=PDF)
-    assert _esperar_fin(cliente, respuesta.json()["id"])["estado"] == "terminado"
+    assert _esperar_fin(cliente, respuesta.json()["id"])["codigo"] == "pdf-danado"
 
 
 @pytest.mark.parametrize(
@@ -638,6 +641,9 @@ def test_al_pasarse_del_tiempo_el_trabajo_acaba_en_error_y_no_deja_nada(
 def test_si_caduca_durante_el_proceso_se_mata_y_se_borra(
     base: Path, pdf: bytes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Con 3 s de caducidad, la cola rechazaría el trabajo por no poder terminarlo a tiempo
+    # (`caduca_antes_de_terminar`); aquí se prueba la red de debajo, por si esa cuenta fallara.
+    monkeypatch.setattr(GestorTrabajos, "caduca_antes_de_terminar", lambda *_: False)
     with _cliente(base, caducidad_s=3, intervalo_limpieza_s=0.2) as cliente:
         _hacer_lentos(cliente, monkeypatch, LENTO)
         id_trabajo = cliente.post(URL, content=pdf, headers=PDF).json()["id"]
@@ -672,7 +678,8 @@ def test_al_apagar_con_trabajos_en_marcha_no_quedan_procesos_ni_carpetas(
     reason="En Windows no hay grupos de procesos: solo se mata el proceso del trabajo.",
 )
 def test_al_pasarse_del_tiempo_tampoco_quedan_vivos_los_nietos(tmp_path: Path) -> None:
-    marca = tmp_path / "nieto-sigue-vivo"
+    # Dentro de la carpeta del trabajo: Landlock no le deja escribir en otro sitio.
+    marca = tmp_path / "trabajo" / "nieto-sigue-vivo"
     nieto = f"import time, pathlib; time.sleep(4); pathlib.Path({str(marca)!r}).write_text('x')"
     codigo = (
         "import subprocess, sys, time\n"

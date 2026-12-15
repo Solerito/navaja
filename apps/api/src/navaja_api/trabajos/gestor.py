@@ -6,11 +6,21 @@ diccionarios no necesitan cerrojos.
 Lleva además un presupuesto de bytes para que la carpeta de trabajos (un tmpfs de tamaño fijo)
 no se llene: cada subida aparta el tamaño máximo al empezar, se ajusta a lo recibido al acabar,
 suma el resultado al terminar y lo devuelve todo al borrarse.
+
+Y no admite un trabajo que caducaría antes de terminar: la caducidad cuenta desde la subida, y
+un trabajo espera a que acaben los que tiene delante en la cola. Si lo que queda por procesar
+(el tiempo máximo de cada trabajo en cola y lo que les queda a los que se procesan), repartido
+entre los trabajos simultáneos, más el tiempo máximo del nuevo, lo que ya lleva desde la subida y
+`MARGEN_DESCARGA_S` pasa de la caducidad, se rechaza con `cola-llena`. Se mira al empezar la
+subida y otra vez al terminarla (`encolar`), ya con lo que ha tardado: la cola ordena por el
+final de la subida, así que las otras subidas en curso no cuentan (unas subidas lentas no
+bloquean a las demás herramientas), y la que acabe antes pasa delante.
 """
 
 import asyncio
 import contextlib
 import os
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -18,6 +28,14 @@ from typing import Any
 
 from navaja_api.config import Config
 from navaja_api.herramientas.contrato import Herramienta
+from navaja_api.seguridad.aislamiento import (
+    ABI_ALCANCE,
+    ABI_RED,
+    AislamientoNoDisponible,
+    carpeta_al_alcance_de_los_trabajos,
+    hay_filtro_seccomp,
+    version_landlock,
+)
 from navaja_api.trabajos.bitacora import registrar_trabajo, registro
 from navaja_api.trabajos.cola import Cola, ColaEnMemoria, ColaLlena
 from navaja_api.trabajos.estados import Trabajo
@@ -32,6 +50,8 @@ from navaja_api.trabajos.proceso import ejecutar_trabajo
 
 # Nombre fijo y generado por el servidor: el del usuario ni siquiera llega.
 NOMBRE_ENTRADA = "entrada.pdf"
+# Lo que se deja, como poco, para descargar el resultado antes de que caduque.
+MARGEN_DESCARGA_S = 60
 
 
 class ReservaCaducada(Exception):
@@ -52,6 +72,7 @@ class GestorTrabajos:
             capacidad=config.capacidad_cola,
             tiempo_maximo_s=config.tiempo_maximo_s,
             memoria_bytes=config.memoria_trabajo_bytes,
+            exigir_landlock=not config.permitir_sin_landlock,
             al_terminar=self._al_terminar,
             reloj=reloj,
         )
@@ -76,7 +97,60 @@ class GestorTrabajos:
         comprobar_carpeta_trabajos(self.base)
         vaciar_carpeta_trabajos(self.base)
 
+    def comprobar_aislamiento(self) -> None:
+        """En Linux, comprueba al arrancar lo que el aislamiento de los trabajos necesita.
+
+        - Sin Landlock en el kernel, con una ABI menor que `ABI_ALCANCE` (6, la que impide
+          mandar señales al servidor) o sin filtro de seccomp para esta arquitectura, lanza
+          `AislamientoNoDisponible` y la API no arranca, salvo con `permitir_sin_landlock`:
+          entonces avisa de lo que falta (sin red con ABI < 4, sin señales con ABI < 6, sin
+          seccomp) y sigue.
+        - Si la carpeta de trabajos cae dentro de una ruta que los trabajos pueden leer, no
+          arranca: cada trabajo podría leer las carpetas de los demás.
+        - Registra siempre la versión (ABI) de Landlock.
+
+        Mensajes fijos: ni rutas ni nada que venga de fuera.
+        """
+        if sys.platform != "linux":
+            return
+        if carpeta_al_alcance_de_los_trabajos(self.base):
+            raise AislamientoNoDisponible(
+                "La carpeta de trabajos está dentro de una ruta que los trabajos pueden leer."
+            )
+        abi = version_landlock()
+        registro.info("Landlock: ABI %d.", abi)
+        if abi == 0:
+            if not self.config.permitir_sin_landlock:
+                raise AislamientoNoDisponible(
+                    "El kernel no tiene Landlock y los trabajos no se aislarían entre sí. "
+                    "Para arrancar igualmente: NAVAJA_PERMITIR_SIN_LANDLOCK=1."
+                )
+            registro.warning("Sin Landlock: los trabajos no están aislados entre sí.")
+        elif abi < ABI_ALCANCE and not self.config.permitir_sin_landlock:
+            raise AislamientoNoDisponible(
+                "El Landlock del kernel es anterior a la ABI 6 y los trabajos podrían mandar "
+                "señales al servidor. Para arrancar igualmente: NAVAJA_PERMITIR_SIN_LANDLOCK=1."
+            )
+        else:
+            if abi < ABI_RED:
+                registro.warning("Landlock sin red: los trabajos pueden abrir conexiones TCP.")
+            if abi < ABI_ALCANCE:
+                registro.warning(
+                    "Landlock sin señales: los trabajos pueden mandar señales al servidor."
+                )
+        if not hay_filtro_seccomp():
+            if not self.config.permitir_sin_landlock:
+                raise AislamientoNoDisponible(
+                    "No hay filtro de seccomp para esta arquitectura y los trabajos podrían abrir "
+                    "sockets. Para arrancar igualmente: NAVAJA_PERMITIR_SIN_LANDLOCK=1."
+                )
+            registro.warning(
+                "Sin filtro de seccomp en esta arquitectura: los trabajos pueden abrir sockets, "
+                "vigilar la carpeta de trabajos y salir de su grupo de procesos."
+            )
+
     async def iniciar(self) -> None:
+        self.comprobar_aislamiento()
         self.preparar_carpeta()
         await self._cola.iniciar()
         self._limpieza = asyncio.create_task(self._limpiar_periodicamente())
@@ -97,15 +171,49 @@ class GestorTrabajos:
         """Las subidas en curso cuentan como trabajos de la cola."""
         return self._cola.ocupados() + len(self._reservas) < self.config.capacidad_cola
 
-    def reservar(self, limite_bytes: int) -> tuple[str, Path]:
-        """Aparta sitio para una subida de hasta `limite_bytes` y crea su carpeta.
+    def tiempo_maximo_s(self, tiempo_de_la_ficha: float | None) -> float:
+        """El tiempo máximo de un trabajo: el de la ficha si lo pone; si no, el del servidor
+        (como `ColaEnMemoria.tiempo_maximo_s`)."""
+        return self.config.tiempo_maximo_s if tiempo_de_la_ficha is None else tiempo_de_la_ficha
 
-        Lanza `ColaLlena` si no cabe en la cola o en el presupuesto, y `OSError` si no se puede
-        crear la carpeta. Devuelve el id y la ruta de la entrada.
+    def segundos_pendientes(self) -> float:
+        """Lo que, como mucho, queda por procesar en la cola: el tiempo máximo de cada trabajo
+        en cola y lo que les queda a los que se están procesando. Las subidas en curso no
+        cuentan: entran en la cola al terminar."""
+        ahora = self._reloj()
+        pendientes = 0.0
+        for trabajo in self._trabajos.values():
+            if trabajo.cancelado or trabajo.estado not in ("en-cola", "procesando"):
+                continue
+            tiempo = self.tiempo_maximo_s(trabajo.tiempo_maximo_s)
+            if trabajo.estado == "procesando" and trabajo.iniciado is not None:
+                tiempo = max(tiempo - (ahora - trabajo.iniciado), 0.0)
+            pendientes += tiempo
+        return pendientes
+
+    def caduca_antes_de_terminar(self, tiempo_maximo_s: float, transcurrido_s: float = 0) -> bool:
+        """Si un trabajo de `tiempo_maximo_s` que ya lleva `transcurrido_s` desde que empezó su
+        subida podría caducar antes de terminar y de que dé tiempo a descargarlo, esperando
+        detrás de lo que hay en la cola."""
+        espera = self.segundos_pendientes() / self.config.simultaneos
+        total = transcurrido_s + espera + tiempo_maximo_s + MARGEN_DESCARGA_S
+        return total > self.config.caducidad_s
+
+    def reservar(
+        self, limite_bytes: int, tiempo_de_la_ficha: float | None = None
+    ) -> tuple[str, Path]:
+        """Aparta sitio para una subida de hasta `limite_bytes` y crea su carpeta.
+        `tiempo_de_la_ficha` es el tiempo máximo que pone la ficha de la herramienta, si lo pone.
+
+        Lanza `ColaLlena` si no cabe en la cola o en el presupuesto, o si el trabajo podría
+        caducar antes de terminar con lo que ya hay en la cola (`caduca_antes_de_terminar`), y
+        `OSError` si no se puede crear la carpeta. Devuelve el id y la ruta de la entrada.
         """
+        tiempo = self.tiempo_maximo_s(tiempo_de_la_ficha)
         if (
             not self.hay_sitio()
             or self.bytes_apartados + limite_bytes > self.config.presupuesto_bytes
+            or self.caduca_antes_de_terminar(tiempo)
         ):
             raise ColaLlena
         id_trabajo = nuevo_id()
@@ -135,11 +243,17 @@ class GestorTrabajos:
     ) -> Trabajo:
         """Convierte la reserva en un trabajo en cola.
 
-        Lanza `ReservaCaducada` si la reserva ya no existe y `ColaLlena` si no cabe.
+        Lanza `ReservaCaducada` si la reserva ya no existe y `ColaLlena` si no cabe: en la cola o
+        en el tiempo, porque con lo que ha tardado la subida y lo que tiene delante caducaría
+        antes de terminar (`caduca_antes_de_terminar`). Con `ColaLlena`, quien llama libera la
+        reserva (`liberar`).
         """
         creado = self._reservas.get(id_trabajo)
         if creado is None:
             raise ReservaCaducada
+        tiempo = self.tiempo_maximo_s(herramienta.ficha.limites.tiempo_maximo_s)
+        if self.caduca_antes_de_terminar(tiempo, self._reloj() - creado):
+            raise ColaLlena
         carpeta = self.base / id_trabajo
         trabajo = Trabajo(
             id=id_trabajo,
@@ -155,6 +269,7 @@ class GestorTrabajos:
             herramienta=herramienta.ficha.id,
             donde=herramienta.ficha.donde,
             tamano_bytes=tamano_bytes,
+            tiempo_maximo_s=herramienta.ficha.limites.tiempo_maximo_s,
         )
         # La reserva deja su hueco a la cola justo antes de ocuparlo el trabajo.
         del self._reservas[id_trabajo]

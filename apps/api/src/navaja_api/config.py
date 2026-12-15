@@ -163,6 +163,10 @@ class Config:
     intervalo_limpieza_s: float = INTERVALO_LIMPIEZA_S_POR_DEFECTO
     ia: ConfigIA = field(default_factory=ConfigIA)
     """Proveedor de IA del modo Preciso."""
+    permitir_sin_landlock: bool = False
+    """En Linux, sin Landlock en el kernel o con una ABI menor que 6 la API no arranca, salvo
+    que esto sea `True`: los trabajos correrían sin aislarse de los demás o podrían mandar
+    señales al servidor. Solo con `NAVAJA_PERMITIR_SIN_LANDLOCK=1`."""
 
     def __post_init__(self) -> None:
         if not self.carpeta_trabajos.is_absolute():
@@ -264,6 +268,17 @@ def retirar_claves_del_entorno(entorno: MutableMapping[str, str] | None = None) 
         entorno.pop(nombre, None)
 
 
+def _interruptor(entorno: Mapping[str, str], nombre: str) -> bool:
+    """`1` es sí; vacío o `0`, no. Cualquier otro valor no arranca: un «true» o un «sí» mal
+    entendidos no deben cambiar el aislamiento."""
+    texto = entorno.get(nombre, "").strip()
+    if texto in ("", "0"):
+        return False
+    if texto == "1":
+        return True
+    raise ValueError(f"{nombre} debe ser 0 o 1.")
+
+
 def leer_config(entorno: Mapping[str, str] | None = None) -> Config:
     """Construye la configuración a partir de `entorno` (por defecto, `os.environ`)."""
     entorno = os.environ if entorno is None else entorno
@@ -289,4 +304,5 @@ def leer_config(entorno: Mapping[str, str] | None = None) -> Config:
         * MIB,
         caducidad_s=_entero(entorno, "NAVAJA_CADUCIDAD_S", CADUCIDAD_S_POR_DEFECTO),
         ia=leer_config_ia(entorno),
+        permitir_sin_landlock=_interruptor(entorno, "NAVAJA_PERMITIR_SIN_LANDLOCK"),
     )

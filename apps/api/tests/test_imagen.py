@@ -256,7 +256,7 @@ def test_la_etapa_final_lleva_el_origen_y_la_licencia_del_repo() -> None:
     assert 'org.opencontainers.image.source="https://github.com/Solerito/navaja"' in etiquetas
     licencia = re.search(r'org\.opencontainers\.image\.licenses="([^"]+)"', etiquetas)
     assert licencia
-    assert re.fullmatch(r"AGPL-3\.0-(only|or-later)", licencia.group(1))
+    assert licencia.group(1) == "AGPL-3.0-only"
     texto_licencia = (API.parents[1] / "LICENSE").read_text("utf-8")
     assert re.search(r"GNU AFFERO GENERAL PUBLIC LICENSE\s+Version 3,", texto_licencia)
 
@@ -288,3 +288,38 @@ def test_la_herramienta_de_ejemplo_solo_se_publica_en_local() -> None:
         assert VARIABLE_EJEMPLO not in (infra / nombre).read_text("utf-8"), nombre
     local = (infra / "compose.override.yaml").read_text("utf-8")
     assert re.search(rf'^\s+{VARIABLE_EJEMPLO}: "1"$', local, re.M)
+
+
+def test_la_imagen_no_permite_arrancar_sin_landlock() -> None:
+    # Ni en un ENV ni en ningún otro sitio: quien la quiera la pone a propósito al desplegar.
+    assert "NAVAJA_PERMITIR_SIN_LANDLOCK" not in DOCKERFILE.read_text("utf-8")
+
+
+def _runs_etapa_final() -> list[str]:
+    return [arg for nombre, arg in _instrucciones_etapa_final() if nombre == "RUN"]
+
+
+def test_ghostscript_se_instala_en_la_imagen_final_sin_recomendados() -> None:
+    # `comprimir` lanza `gs`: debe estar en la imagen que corre, no solo en la de construir.
+    instalaciones = [orden for orden in _runs_etapa_final() if "apt-get install" in orden]
+    assert len(instalaciones) == 1
+    [orden] = instalaciones
+    assert re.search(r"apt-get install -y --no-install-recommends ghostscript(\s|$)", orden)
+    # Las listas de apt no se quedan en la capa.
+    assert "rm -rf /var/lib/apt/lists/*" in orden
+    assert orden.index("apt-get update") < orden.index("apt-get install")
+
+
+def test_ghostscript_se_instala_como_root_antes_de_cambiar_de_usuario() -> None:
+    nombres = [nombre for nombre, _ in _instrucciones_etapa_final()]
+    instrucciones = _instrucciones_etapa_final()
+    instalar = next(
+        i
+        for i, (nombre, arg) in enumerate(instrucciones)
+        if nombre == "RUN" and "ghostscript" in arg
+    )
+    assert instalar < nombres.index("USER")
+    # Nada de apt después de cambiar de usuario (ni de `sudo`).
+    despues = " ".join(arg for _, arg in instrucciones[nombres.index("USER") :])
+    assert "apt-get" not in despues
+    assert "sudo" not in DOCKERFILE.read_text("utf-8")

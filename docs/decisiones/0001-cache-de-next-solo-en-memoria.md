@@ -1,6 +1,6 @@
 # 0001. Caché de respuestas de Next solo en memoria
 
-Estado: propuesta en la tarea 05 (pull request en revisión).
+Estado: aceptada en la tarea 05 (pull request #5).
 
 ## Contexto
 

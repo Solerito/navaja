@@ -283,6 +283,24 @@ describe("puertos entre archivos", () => {
 });
 
 describe("imagen de la web", () => {
+  it("la etapa final borra npm, npx, corepack y yarn", () => {
+    const borrado = etapaFinal("apps/web/Dockerfile")
+      .filter((i) => i.nombre === "RUN")
+      .map((i) => i.args)
+      .join(" ");
+    for (const ruta of [
+      "/usr/local/lib/node_modules",
+      "/opt/yarn-*",
+      "/usr/local/bin/npm",
+      "/usr/local/bin/npx",
+      "/usr/local/bin/corepack",
+      "/usr/local/bin/yarn",
+      "/usr/local/bin/yarnpkg",
+    ]) {
+      expect(borrado).toContain(ruta);
+    }
+  });
+
   it("el contexto deja fuera secretos y dependencias locales", () => {
     const reglas = lineasYaml(leer("apps/web/.dockerignore"));
     for (const regla of [".env", ".env.*", "node_modules/", ".next/"]) {
@@ -365,6 +383,49 @@ describe("Caddy: filtros antes de los servicios", () => {
 
   it("limita el tamaño de la línea de petición y las cabeceras", () => {
     expect(caddy).toMatch(/^\s*max_header_size \d+KiB$/m);
+  });
+});
+
+describe("Caddy: CSP parcial de la web", () => {
+  const POLITICA =
+    "img-src 'self' blob:; connect-src 'self'; media-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'self'";
+  /** El bloque `handle { ... }` de la web: desde su `handle {` hasta `reverse_proxy web`. */
+  const bloqueWeb = (() => {
+    const proxy = caddy.indexOf("reverse_proxy web:");
+    const inicio = caddy.lastIndexOf("handle {", proxy);
+    expect(inicio).toBeGreaterThan(-1);
+    return caddy.slice(inicio, proxy);
+  })();
+  const directivas = (texto: string) =>
+    [...texto.matchAll(/Content-Security-Policy "([^"]*)"/g)].map((m) => m[1]);
+
+  it("la web lleva la política, diferida para que valga también en su página de error", () => {
+    expect(bloqueWeb).toMatch(
+      /header \{\s*Content-Security-Policy "[^"]*"\s*defer\s*\}/,
+    );
+    expect(directivas(bloqueWeb)).toEqual([POLITICA]);
+    // Una sola vez en todo el Caddyfile: la API responde JSON y no la necesita.
+    expect(directivas(caddy)).toEqual([POLITICA]);
+  });
+
+  it("imágenes solo propias o blob: y sin lo que es de la tarea 18", () => {
+    const partes = new Map(
+      POLITICA.split(";").map((parte) => {
+        const [nombre, ...valores] = parte.trim().split(/\s+/);
+        return [nombre, valores] as const;
+      }),
+    );
+    expect(partes.get("img-src")).toEqual(["'self'", "blob:"]);
+    expect(partes.get("connect-src")).toEqual(["'self'"]);
+    expect(partes.get("form-action")).toEqual(["'self'"]);
+    for (const nombre of ["media-src", "object-src", "frame-src", "base-uri"]) {
+      expect(partes.get(nombre)).toEqual(["'none'"]);
+    }
+    // Los scripts en línea de Next necesitan un nonce o un hash: tarea 18.
+    for (const nombre of ["default-src", "script-src", "style-src"]) {
+      expect(partes.has(nombre)).toBe(false);
+    }
+    expect(POLITICA).not.toContain("data:");
   });
 });
 
@@ -499,7 +560,7 @@ describe("imágenes base fijadas por digest", () => {
     expect(efectivo(base, "proxy", "image")).toMatch(CON_DIGEST);
   });
 
-  it("Dependabot vigila las imágenes base y las acciones", () => {
+  it("Dependabot vigila las imágenes base, las acciones, npm y uv", () => {
     const texto = lineasYaml(leer(".github/dependabot.yml")).join("\n");
     expect(texto).toMatch(
       /package-ecosystem: docker\n\s*directories:\n\s*- \/apps\/web\n\s*- \/apps\/api\n/,
@@ -510,12 +571,16 @@ describe("imágenes base fijadas por digest", () => {
     expect(texto).toMatch(
       /package-ecosystem: github-actions\n\s*directory: \/\n/,
     );
+    expect(texto).toMatch(
+      /package-ecosystem: npm\n\s*directory: \/apps\/web\n/,
+    );
+    expect(texto).toMatch(/package-ecosystem: uv\n\s*directory: \/apps\/api\n/);
   });
 
   it("Dependabot espera 7 días y no propone saltos de serie de Node ni de Python", () => {
     const texto = lineasYaml(leer(".github/dependabot.yml")).join("\n");
     const bloques = texto.split(/\n {2}- package-ecosystem: /).slice(1);
-    expect(bloques).toHaveLength(3);
+    expect(bloques).toHaveLength(5);
     for (const bloque of bloques) {
       expect(bloque).toMatch(/\n {4}cooldown:\n {6}default-days: 7(\n|$)/);
     }
@@ -525,6 +590,26 @@ describe("imágenes base fijadas por digest", () => {
     );
     expect(docker).toMatch(
       /\n {6}- dependency-name: python\n {8}update-types: \[version-update:semver-major, version-update:semver-minor\](\n|$)/,
+    );
+    // Los tipos de Node siguen a la serie de Node fijada en Dockerfile y CI.
+    const npm = bloques.find((b) => b.startsWith("npm\n")) ?? "";
+    expect(npm).toMatch(
+      /\n {6}- dependency-name: "@types\/node"\n {8}update-types: \[version-update:semver-major\](\n|$)/,
+    );
+    // Menores y parches juntos; los mayores, cada uno en su pull request.
+    const uv = bloques.find((b) => b.startsWith("uv\n")) ?? "";
+    for (const bloque of [npm, uv]) {
+      expect(bloque).toMatch(
+        /\n {4}groups:\n {6}menores:\n {8}update-types: \[minor, patch\]\n/,
+      );
+    }
+    // Ruff, la familia de PyMuPDF y onnxruntime, fuera del grupo de menores; la
+    // familia de PyMuPDF, junta en el suyo (PyMuPDF4LLM exige su misma versión).
+    expect(uv).toMatch(
+      /\n {8}exclude-patterns: \[ruff, pymupdf, pymupdf4llm, pymupdf-layout, onnxruntime\]\n/,
+    );
+    expect(uv).toMatch(
+      /\n {6}pymupdf:\n {8}patterns: \[pymupdf, pymupdf4llm, pymupdf-layout\]\n/,
     );
   });
 });
@@ -551,7 +636,14 @@ describe("imagen de la web: Dockerfile", () => {
     expect(leer("LICENSE")).toMatch(
       /GNU AFFERO GENERAL PUBLIC LICENSE\s+Version 3,/,
     );
-    expect(licencia).toMatch(/^AGPL-3\.0-(only|or-later)$/);
+    // La misma en las imágenes, en `package.json` y en `pyproject.toml`.
+    expect(licencia).toBe("AGPL-3.0-only");
+    expect(JSON.parse(leer("apps/web/package.json")).license).toBe(
+      "AGPL-3.0-only",
+    );
+    expect(leer("apps/api/pyproject.toml")).toMatch(
+      /^license = "AGPL-3\.0-only"$/m,
+    );
     // El mismo propietario que las imágenes de producción (GHCR, en minúsculas).
     const propietario = /^ghcr\.io\/([\w.-]+)\//.exec(
       valor(produccion.servicios.get("web")?.get("image")) ?? "",
@@ -927,6 +1019,22 @@ describe("CI: versiones e imágenes", () => {
     expect(entorno).toContain("UV_PYTHON_DOWNLOADS: never");
   });
 
+  it("la API instala Ghostscript antes de las pruebas, que lo exigen en la CI", () => {
+    const lista = pasos("api");
+    const instalar = lista.findIndex((p) =>
+      /apt-get install -y --no-install-recommends ghostscript$/.test(
+        campo(p, "run") ?? "",
+      ),
+    );
+    const pruebas = lista.findIndex((p) => campo(p, "run") === "uv run pytest");
+    expect(instalar).toBeGreaterThan(-1);
+    expect(pruebas).toBeGreaterThan(instalar);
+    // Las pruebas que necesitan `gs` solo fallan (en vez de saltarse) con `CI`,
+    // que GitHub define: nadie debe quitarla en el job.
+    const entorno = valor(trabajos.get("api")?.get("env")) ?? "";
+    expect(entorno).not.toMatch(/^CI:/m);
+  });
+
   it("la etiqueta tiene el formato del ejemplo de NAVAJA_ETIQUETA", () => {
     const ejemplo =
       /^NAVAJA_ETIQUETA=(\S+)$/m.exec(leer("infra/.env.example"))?.[1] ?? "";
@@ -1030,6 +1138,61 @@ describe("CI: script de comprobación de los contenedores", () => {
     );
   });
 
+  it("comprime de punta a punta con Ghostscript dentro del contenedor", () => {
+    for (const orden of [
+      '"$base/api/trabajos?herramienta=comprimir"',
+      'comprobar 200 "$base/api/trabajos/$id_comprimir"',
+      `contiene '"aviso":"original-devuelto"'`,
+      'comprobar 200 "$base/api/trabajos/$id_comprimir/resultado"',
+      'cmp -s "$cuerpo" "$pdf_comprimir"',
+      "grep -qF 'herramienta=comprimir' \"$registros\"",
+      'for secreto in "$id_comprimir" "$(basename "$pdf_comprimir")"; do',
+    ]) {
+      expect(script).toContain(orden);
+    }
+    // Antes de parar la API.
+    expect(script.indexOf("herramienta=comprimir")).toBeLessThan(
+      script.indexOf("docker compose stop api"),
+    );
+  });
+
+  it("convierte a Markdown de punta a punta dentro del contenedor", () => {
+    for (const orden of [
+      '"$base/api/trabajos?herramienta=pdf-a-markdown"',
+      'comprobar 200 "$base/api/trabajos/$id_markdown"',
+      'comprobar 200 "$base/api/trabajos/$id_markdown/resultado"',
+      'filename="documento.zip"',
+      "^content-type: application/zip",
+      "grep -qF 'herramienta=pdf-a-markdown' \"$registros\"",
+      'for secreto in "$id_markdown" "$(basename "$pdf_markdown")" \'marca-pdf-a-markdown\' \\',
+      // Ni la carpeta al azar del resultado ni la opción elegida.
+      "  \"$carpeta_markdown\" 'obsidian'; do",
+      // Con enlaces de Obsidian; la carpeta sale de leer el `.zip`.
+      'X-Navaja-Opciones: {"enlaces":"obsidian","imagenes":"incluir"}',
+      "carpeta_markdown=$(",
+    ]) {
+      expect(script).toContain(orden);
+    }
+    // Antes de leer los registros y de parar la API.
+    expect(script.indexOf("herramienta=pdf-a-markdown")).toBeLessThan(
+      script.indexOf("docker compose logs --no-color api proxy"),
+    );
+  });
+
+  it("comprueba que la web llega con la CSP del proxy", () => {
+    expect(script).toContain(
+      `grep -qiF "content-security-policy: img-src 'self' blob:; connect-src 'self';" "$cabeceras"`,
+    );
+  });
+
+  it("imprime la versión de Ghostscript de la imagen, con la API en marcha", () => {
+    const orden = "docker compose exec -T api gs --version";
+    expect(script).toContain(orden);
+    expect(script.indexOf(orden)).toBeLessThan(
+      script.indexOf("docker compose stop api"),
+    );
+  });
+
   it("tras el trabajo, los registros no llevan el id, el nombre ni el contenido", () => {
     const registros = script.indexOf(
       "docker compose logs --no-color api proxy",
@@ -1057,6 +1220,32 @@ describe("compose: herramienta de ejemplo", () => {
     expect(efectivo(local, "api", "environment")).toContain(`${variable}: "1"`);
     for (const ruta of ["infra/compose.yaml", "infra/compose.prod.yaml"]) {
       expect(leer(ruta)).not.toContain(variable);
+    }
+  });
+});
+
+describe("compose: aislamiento de los trabajos", () => {
+  const variable = "NAVAJA_PERMITIR_SIN_LANDLOCK";
+
+  it("ningún compose permite arrancar la API sin Landlock", () => {
+    for (const ruta of [
+      "infra/compose.yaml",
+      "infra/compose.override.yaml",
+      "infra/compose.prod.yaml",
+    ]) {
+      expect(leer(ruta)).not.toContain(variable);
+    }
+    expect(efectivo(local, "api", "environment") ?? "").not.toContain(variable);
+  });
+
+  it("la CI no arranca la API sin Landlock", () => {
+    expect(CI).not.toContain(variable);
+  });
+
+  it("el servicio api no lee variables de un archivo (env_file)", () => {
+    // Con `env_file`, la variable podría colarse desde un `.env` que estas pruebas no ven.
+    for (const [nombre, archivo] of Object.entries(ARCHIVOS)) {
+      expect(efectivo(archivo, "api", "env_file"), nombre).toBeUndefined();
     }
   });
 });

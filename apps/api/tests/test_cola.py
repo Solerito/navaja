@@ -7,17 +7,25 @@ estándar con `functools.partial`, o el trabajo de verdad (`ejecutar_trabajo`).
 
 import asyncio
 import json
+import multiprocessing
 import operator
+import os
 import sys
 import time
 from collections.abc import Callable
 from functools import partial
+from multiprocessing.connection import wait
 from pathlib import Path
 
 import pytest
 
 from navaja_api.herramientas.contrato import Resultado
-from navaja_api.trabajos.cola import ColaEnMemoria, ColaLlena, interpretar_respuesta
+from navaja_api.trabajos.cola import (
+    ColaEnMemoria,
+    ColaLlena,
+    interpretar_respuesta,
+    sentinela_del_proceso,
+)
 from navaja_api.trabajos.estados import Trabajo
 from navaja_api.trabajos.proceso import ejecutar_trabajo
 
@@ -207,11 +215,20 @@ def test_cola_llena(entorno: _Entorno) -> None:
         assert not cola.hay_sitio()
         with pytest.raises(ColaLlena):
             cola.encolar(tercero)
-        # Cancelar uno en cola deja sitio.
+        # Cancelar uno en cola no deja sitio hasta que un trabajador lo saca: si no, crear y
+        # cancelar en bucle llenaría la cola de asyncio sin tope.
         cola.cancelar(primero)
-        assert cola.hay_sitio()
-        cola.encolar(tercero)
         assert not cola.hay_sitio()
+        with pytest.raises(ColaLlena):
+            cola.encolar(tercero)
+        await cola.iniciar()
+        try:
+            await _esperar(cola.hay_sitio)
+            assert cola._pendientes.empty()
+            cola.encolar(tercero)
+            assert not cola.hay_sitio()
+        finally:
+            await cola.detener()
 
     asyncio.run(escenario())
 
@@ -428,15 +445,18 @@ def test_el_proceso_recibe_un_entorno_minimo(
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Los límites del proceso solo van en Linux")
 def test_en_linux_el_proceso_tiene_limites(entorno: _Entorno) -> None:
+    # Landlock no deja al trabajo leer /proc: `oom_score_adj` se lee desde aquí, mientras vive.
     codigo = (
-        "import json, resource\n"
+        "import json, os, resource, time\n"
         "limites = {n: resource.getrlimit(getattr(resource, n))"
         " for n in ('RLIMIT_AS', 'RLIMIT_FSIZE', 'RLIMIT_CPU')}\n"
-        "limites['oom'] = open('/proc/self/oom_score_adj').read().strip()\n"
-        "open('limites.json', 'w').write(json.dumps(limites))\n"
+        "limites['pid'] = os.getpid()\n"
+        "open('limites.tmp', 'w').write(json.dumps(limites))\n"
+        "os.replace('limites.tmp', 'limites.json')\n"
+        "time.sleep(30)\n"
     )
 
-    async def escenario() -> Trabajo:
+    async def escenario() -> tuple[dict[str, object], str]:
         cola = ColaEnMemoria(
             simultaneos=1,
             capacidad=1,
@@ -448,42 +468,50 @@ def test_en_linux_el_proceso_tiene_limites(entorno: _Entorno) -> None:
         try:
             trabajo = entorno.trabajo(partial(exec, codigo))
             cola.encolar(trabajo)
-            await _esperar(lambda: trabajo.estado == "error")
+            archivo = trabajo.carpeta / "limites.json"
+            await _esperar(archivo.exists)
+            limites = json.loads(archivo.read_text())
+            oom = Path(f"/proc/{limites['pid']}/oom_score_adj").read_text().strip()
+            cola.cancelar(trabajo)
         finally:
             await cola.detener()
-        return trabajo
+        return limites, oom
 
-    trabajo = asyncio.run(escenario())
-    limites = json.loads((trabajo.carpeta / "limites.json").read_text())
+    limites, oom = asyncio.run(escenario())
     assert limites["RLIMIT_AS"] == [512 * 1024 * 1024] * 2
     assert limites["RLIMIT_FSIZE"] == [100 * 1024 * 1024] * 2
     assert limites["RLIMIT_CPU"] == [15, 20]
-    assert limites["oom"] == "1000"
+    assert oom == "1000"
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="PR_SET_DUMPABLE solo existe en Linux")
 def test_en_linux_el_proceso_no_es_volcable_y_conserva_su_oom(entorno: _Entorno) -> None:
     # PR_GET_DUMPABLE es 3. `oom_score_adj` se escribe antes: si no, la escritura fallaría.
+    # Landlock no deja al trabajo leer /proc: `oom_score_adj` se lee desde aquí, mientras vive.
     codigo = (
-        "import ctypes\n"
+        "import ctypes, os, time\n"
         "volcable = ctypes.CDLL(None).prctl(3, 0, 0, 0, 0)\n"
-        "oom = open('/proc/self/oom_score_adj').read().strip()\n"
-        "open('volcable.txt', 'w').write(f'{volcable} {oom}')\n"
+        "open('volcable.tmp', 'w').write(f'{volcable} {os.getpid()}')\n"
+        "os.replace('volcable.tmp', 'volcable.txt')\n"
+        "time.sleep(30)\n"
     )
 
-    async def escenario() -> Trabajo:
+    async def escenario() -> tuple[str, str]:
         cola = entorno.cola(tiempo=10)
         await cola.iniciar()
         try:
             trabajo = entorno.trabajo(partial(exec, codigo))
             cola.encolar(trabajo)
-            await _esperar(lambda: trabajo.estado == "error")
+            archivo = trabajo.carpeta / "volcable.txt"
+            await _esperar(archivo.exists)
+            volcable, pid = archivo.read_text().split()
+            oom = Path(f"/proc/{pid}/oom_score_adj").read_text().strip()
+            cola.cancelar(trabajo)
         finally:
             await cola.detener()
-        return trabajo
+        return volcable, oom
 
-    trabajo = asyncio.run(escenario())
-    assert (trabajo.carpeta / "volcable.txt").read_text().split() == ["0", "1000"]
+    assert asyncio.run(escenario()) == ("0", "1000")
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Los límites del proceso solo van en Linux")
@@ -506,3 +534,112 @@ def test_en_linux_un_trabajo_que_pide_demasiada_memoria_falla(entorno: _Entorno)
         return trabajo
 
     assert asyncio.run(escenario()).codigo == "desconocido"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="pidfd solo existe en Linux")
+def test_un_hijo_que_cierra_sus_descriptores_no_parece_muerto() -> None:
+    # Como hace `cerrar_descriptores_heredados`: con `spawn`, el hijo cierra también el extremo
+    # de escritura de `proceso.sentinel`, que queda listo aunque el hijo siga vivo. Así acababa
+    # cada trabajo en «desconocido» nada más empezar.
+    contexto = multiprocessing.get_context("spawn")
+    proceso = contexto.Process(
+        target=exec, args=("import os, time\nos.closerange(3, 65536)\ntime.sleep(3)\n",)
+    )
+    proceso.start()
+    sentinela = sentinela_del_proceso(proceso)
+    try:
+        assert sentinela is not None
+        assert sentinela != proceso.sentinel
+        assert wait([proceso.sentinel], 2), "El sentinel de multiprocessing ya no sirve"
+        assert proceso.is_alive()
+        assert not wait([sentinela], 0)
+        proceso.join(10)
+        assert wait([sentinela], 5)
+    finally:
+        if sentinela is not None:
+            os.close(sentinela)
+        proceso.kill()
+        proceso.join(5)
+        proceso.close()
+
+
+# --- Tiempo máximo de la ficha -------------------------------------------------------------------
+
+
+def test_el_tiempo_de_la_ficha_manda_sobre_el_del_servidor(entorno: _Entorno) -> None:
+    cola = entorno.cola(tiempo=120)
+    sin_tiempo = entorno.trabajo(operator.truediv, 1, 1)
+    con_tiempo = entorno.trabajo(operator.truediv, 1, 1)
+    con_tiempo.tiempo_maximo_s = 240
+    assert cola.tiempo_maximo_s(sin_tiempo) == 120
+    assert cola.tiempo_maximo_s(con_tiempo) == 240
+    # El tope de CPU y el plazo del proceso salen del tiempo de cada trabajo.
+    assert cola.limites(sin_tiempo).tiempo_maximo_s == 120
+    assert cola.limites(con_tiempo).tiempo_maximo_s == 240
+    assert cola.limites(con_tiempo).cpu_s > cola.limites(sin_tiempo).cpu_s > 120
+
+
+def test_se_mata_al_pasarse_del_tiempo_de_la_ficha(entorno: _Entorno) -> None:
+    """Más corto que el del servidor: manda el de la ficha."""
+
+    async def escenario() -> None:
+        cola = entorno.cola(tiempo=60)
+        await cola.iniciar()
+        try:
+            lento = entorno.trabajo(_dormir(30))
+            lento.tiempo_maximo_s = 1.5
+            inicio = time.monotonic()
+            cola.encolar(lento)
+            await _esperar(lambda: lento.estado == "error")
+            assert lento.codigo == "tiempo-agotado"
+            assert time.monotonic() - inicio < 20
+        finally:
+            await cola.detener()
+
+    asyncio.run(escenario())
+
+
+def test_con_mas_tiempo_en_la_ficha_no_se_mata_al_del_servidor(entorno: _Entorno) -> None:
+    """Más largo que el del servidor: el trabajo pasa del tiempo del servidor y termina."""
+
+    async def escenario() -> None:
+        cola = entorno.cola(tiempo=1)
+        await cola.iniciar()
+        try:
+            trabajo = entorno.trabajo(
+                partial(exec, "import time; time.sleep(3); open('termina', 'w').close()")
+            )
+            trabajo.tiempo_maximo_s = 60
+            cola.encolar(trabajo)
+            await _esperar(lambda: trabajo.estado in ("terminado", "error"))
+            # `exec` devuelve `None`, que no es un resultado: lo que importa es que no se mató.
+            assert trabajo.codigo != "tiempo-agotado"
+            assert (trabajo.carpeta / "termina").exists()
+        finally:
+            await cola.detener()
+
+    asyncio.run(escenario())
+
+
+def test_el_plazo_del_proceso_sale_del_tiempo_de_la_ficha(entorno: _Entorno) -> None:
+    """`tiempo_restante` en el proceso del trabajo cuenta desde el tiempo de la ficha."""
+    codigo = (
+        "from navaja_api.herramientas.plazo import tiempo_restante\n"
+        "open('plazo.tmp', 'w').write(str(tiempo_restante()))\n"
+        "import os; os.replace('plazo.tmp', 'plazo.txt')\n"
+    )
+
+    async def escenario() -> float:
+        cola = entorno.cola(tiempo=120)
+        await cola.iniciar()
+        try:
+            trabajo = entorno.trabajo(partial(exec, codigo))
+            trabajo.tiempo_maximo_s = 240
+            cola.encolar(trabajo)
+            await _esperar(lambda: trabajo.estado in ("terminado", "error"))
+            return float((trabajo.carpeta / "plazo.txt").read_text())
+        finally:
+            await cola.detener()
+
+    restante = asyncio.run(escenario())
+    assert 200 < restante <= 240

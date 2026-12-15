@@ -3,18 +3,24 @@ name = "navaja-api"
 version = "0.1.0"
 description = "Servidor de Navaja: herramientas de PDF que se ejecutan en el servidor"
 requires-python = ">=3.13"
+license = "AGPL-3.0-only"
 dependencies = [
     "fastapi>=0.162.4",
+    "onnxruntime>=1.32.0",
+    "pikepdf>=10.18.3",
+    "pydantic>=2.14.3",
+    "pymupdf>=2.2,<2.3",
+    "pymupdf4llm>=2.2,<2.3",
     "uvicorn>=0.54.0",
 ]
 
 [build-system]
-requires = ["uv_build>=0.12.15,<0.13.0"]
+requires = ["uv_build>=0.12.15,<0.14.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "httpx>=0.28.1",
+    "httpx2>=2.16.2",
     "pytest>=9.2.0",
     "ruff>=0.17.4",
 ]
@@ -33,3 +39,5 @@ select = ["E", "W", "F", "I", "UP", "B", "SIM"]
 testpaths = ["tests"]
 # importlib: permite archivos de prueba con el mismo nombre en subcarpetas.
 addopts = ["--import-mode=importlib"]
+# Si el TestClient de Starlette volviera a cargar `httpx` en vez de `httpx2`, falla.
+filterwarnings = ["error:Using .httpx. with .starlette.testclient. is deprecated"]

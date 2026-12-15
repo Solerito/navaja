@@ -55,11 +55,11 @@ def test_si_el_resultado_desaparece_antes_de_enviarlo_no_se_registra_ni_el_id_ni
     assert respuesta.status_code == 500
     assert respuesta.json() == {"codigo": "desconocido"}
     assert respuesta.headers["cache-control"] == "no-store"
-    # Fuera los del cliente de pruebas (httpx apunta cada URL que pide): no son del servidor.
+    # Fuera los del cliente de pruebas (httpx2 apunta cada URL que pide): no son del servidor.
     del_servidor = "\n".join(
         f"{r.name} {r.getMessage()} {r.exc_text or ''}"
         for r in caplog.records
-        if not r.name.startswith(("httpx", "httpcore"))
+        if not r.name.startswith(("httpx2", "httpcore2"))
     )
     assert "Error sin controlar en una petición." in del_servidor
     assert all(r.exc_info is None for r in caplog.records)

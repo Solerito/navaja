@@ -1,23 +1,18 @@
 import { useId } from "react";
+import type { PropiedadesListaArchivos } from "@/herramientas/contrato";
 import { formatearTamano } from "@/lib/formato";
 import { textos } from "@/textos/es";
 
-export interface ArchivoElegido {
-  /** Clave estable para React: dos archivos pueden llamarse igual. */
-  readonly id: number;
-  readonly archivo: File;
-}
+export type { ArchivoElegido } from "@/herramientas/contrato";
 
-interface PropiedadesListaArchivos {
-  archivos: readonly ArchivoElegido[];
-  onQuitar: (id: number) => void;
-}
-
-/** Los archivos elegidos, con su tamaño y un botón para quitar cada uno. */
+/**
+ * Los archivos elegidos, con su tamaño y un botón para quitar cada uno. No
+ * ordena: la herramienta que lo necesite trae su propia lista.
+ */
 export function ListaArchivos({
   archivos,
   onQuitar,
-}: PropiedadesListaArchivos) {
+}: Pick<PropiedadesListaArchivos, "archivos" | "onQuitar">) {
   const idTitulo = useId();
   if (archivos.length === 0) {
     return null;

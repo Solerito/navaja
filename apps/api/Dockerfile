@@ -9,7 +9,7 @@
 # uv en una etapa propia y no en `COPY --from=imagen`: así es una línea FROM
 # más, que Dependabot y las pruebas ven. Misma versión exacta que en la CI
 # (`.github/workflows/ci.yml`); una prueba lo comprueba.
-FROM ghcr.io/astral-sh/uv:0.12.15@sha256:62f8c047d0a0e9ece6b53fc63df902585a67a47a7f318ddec4a37db586edc8e3 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.11@sha256:1ea230654c80de5037be1cee4885211349a1cbae3606d4d69c9bd975783759e1 AS uv
 
 FROM python:3.13.18-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90 AS construccion
 COPY --from=uv /uv /bin/uv
@@ -21,7 +21,7 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 # Primero solo las dependencias, para que la capa se reutilice mientras no
-# cambie el lock. Sin el grupo dev (pytest, ruff, httpx).
+# cambie el lock. Sin el grupo dev (pytest, ruff, httpx2).
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=uv.lock,target=uv.lock \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
@@ -37,6 +37,13 @@ FROM python:3.13.18-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d
 # De dónde sale la imagen y su licencia: GHCR la enlaza con el repositorio.
 LABEL org.opencontainers.image.source="https://github.com/Solerito/navaja" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
+# Ghostscript para la herramienta `comprimir`, solo en la imagen final. Sin los paquetes
+# recomendados (documentación, utilidades de X...) y sin las listas de apt, que en ejecución
+# no hacen falta. La versión es la de Debian trixie del momento de construir, con sus
+# parches de seguridad: fijarla rompería la construcción en cuanto Debian publique otra.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ghostscript \
+    && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system --gid 1001 navaja \
     && useradd --system --uid 1001 --gid navaja --no-create-home \
        --shell /usr/sbin/nologin navaja

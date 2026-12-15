@@ -8,15 +8,12 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
-import type {
-  HerramientaNavegador,
-  HerramientaServidor,
-} from "@/herramientas/contrato";
-import { ejemploNavegador } from "@/herramientas/ejemplo-navegador";
+import type { HerramientaNavegador } from "@/herramientas/contrato";
+import { herramientaDePrueba as ejemploNavegador } from "@/herramientas/pruebas/herramienta-de-prueba";
 import { crearPdfDePrueba } from "@/herramientas/pruebas/pdf-de-prueba";
 import { formatearTamano } from "@/lib/formato";
 import { textos } from "@/textos/es";
-import { Flujo, FlujoHerramienta } from "./flujo-herramienta";
+import { Flujo } from "./flujo-herramienta";
 
 afterEach(cleanup);
 
@@ -86,7 +83,7 @@ async function esperarRechazo(mensaje: string): Promise<void> {
 describe("zona de subida: contenido del archivo", () => {
   it("rechaza un archivo vacío (0 bytes) como no PDF", async () => {
     const usuario = userEvent.setup();
-    render(<FlujoHerramienta id="ejemplo-navegador" />);
+    render(<Flujo herramienta={ejemploNavegador} />);
 
     await usuario.upload(campoDeArchivos(), archivo("", "vacio.pdf"));
 
@@ -102,7 +99,7 @@ describe("zona de subida: contenido del archivo", () => {
     ["un salto de línea delante", "\n%PDF-1.4\n%%EOF\n"],
   ])("rechaza un archivo con %s", async (_caso, contenido) => {
     const usuario = userEvent.setup();
-    render(<FlujoHerramienta id="ejemplo-navegador" />);
+    render(<Flujo herramienta={ejemploNavegador} />);
 
     await usuario.upload(campoDeArchivos(), archivo(contenido, "raro.pdf"));
 
@@ -112,7 +109,7 @@ describe("zona de subida: contenido del archivo", () => {
 
   it("acepta un PDF real aunque el tipo MIME y la extensión mientan", async () => {
     const usuario = userEvent.setup({ applyAccept: false });
-    render(<FlujoHerramienta id="ejemplo-navegador" />);
+    render(<Flujo herramienta={ejemploNavegador} />);
     const pdf = await crearPdfDePrueba().arrayBuffer();
 
     await usuario.upload(
@@ -126,7 +123,7 @@ describe("zona de subida: contenido del archivo", () => {
 
   it("rechaza un HTML que dice ser application/pdf", async () => {
     const usuario = userEvent.setup();
-    render(<FlujoHerramienta id="ejemplo-navegador" />);
+    render(<Flujo herramienta={ejemploNavegador} />);
 
     await usuario.upload(
       campoDeArchivos(),
@@ -203,7 +200,7 @@ describe("zona de subida: varios archivos", () => {
   });
 
   it("con un solo archivo permitido, de dos soltados se queda el primero y avisa", async () => {
-    render(<FlujoHerramienta id="ejemplo-navegador" />);
+    render(<Flujo herramienta={ejemploNavegador} />);
 
     fireEvent.drop(zonaDeSoltar(), {
       dataTransfer: {
@@ -277,7 +274,7 @@ describe("zona de subida: nombres de archivo", () => {
 
   it("un nombre larguísimo con tildes, emojis y espacios se muestra entero", async () => {
     const usuario = userEvent.setup();
-    render(<FlujoHerramienta id="ejemplo-navegador" />);
+    render(<Flujo herramienta={ejemploNavegador} />);
     const nombre = `${"Año fiscal – cuentas ñ 📄 ".repeat(40)}final.pdf`;
 
     await usuario.upload(campoDeArchivos(), crearPdfDePrueba({ nombre }));
@@ -307,7 +304,7 @@ describe("zona de subida: acciones sin archivos", () => {
 
   it("cancelar el diálogo de archivos deja lo que ya estaba elegido", async () => {
     const usuario = userEvent.setup();
-    render(<FlujoHerramienta id="ejemplo-navegador" />);
+    render(<Flujo herramienta={ejemploNavegador} />);
     await usuario.upload(
       campoDeArchivos(),
       crearPdfDePrueba({ nombre: "elegido.pdf" }),
@@ -321,23 +318,6 @@ describe("zona de subida: acciones sin archivos", () => {
     expect(screen.getByText("elegido.pdf")).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toBe("");
     expect(botonProcesar().disabled).toBe(false);
-  });
-
-  it("en una herramienta deshabilitada, soltar archivos no los añade", async () => {
-    const deServidor: HerramientaServidor = {
-      ficha: { ...ejemploNavegador.ficha, donde: "servidor" },
-      opcionesPorDefecto: {},
-    };
-    render(<Flujo herramienta={deServidor} />);
-
-    fireEvent.dragOver(zonaDeSoltar(), { dataTransfer: { dropEffect: "" } });
-    expect(zonaDeSoltar().hasAttribute("data-encima")).toBe(false);
-    fireEvent.drop(zonaDeSoltar(), {
-      dataTransfer: { files: [crearPdfDePrueba({ nombre: "nada.pdf" })] },
-    });
-
-    await new Promise((resolver) => setTimeout(resolver, 20));
-    expect(screen.queryByText("nada.pdf")).toBeNull();
   });
 
   it("marca la zona mientras se arrastra encima y la desmarca al soltar o salir", () => {
@@ -367,12 +347,17 @@ describe("zona de subida: accesibilidad", () => {
     expect(campo.multiple).toBe(true);
     const idDescripcion = campo.getAttribute("aria-describedby") ?? "";
     expect(document.getElementById(idDescripcion)?.textContent).toBe(
-      textos.subida.limites(1, 3, formatearTamano(LIMITE)),
+      textos.subida.limites(
+        1,
+        3,
+        formatearTamano(LIMITE),
+        ejemploNavegador.ficha.limites.paginasMaximas,
+      ),
     );
   });
 
   it("con un solo archivo permitido el campo no es múltiple", () => {
-    render(<FlujoHerramienta id="ejemplo-navegador" />);
+    render(<Flujo herramienta={ejemploNavegador} />);
     const campo = screen.getByLabelText(textos.subida.elegir(false), {
       exact: false,
     }) as HTMLInputElement;
@@ -380,7 +365,7 @@ describe("zona de subida: accesibilidad", () => {
   });
 
   it("las regiones de estado y de alerta existen antes de que pase nada", () => {
-    render(<FlujoHerramienta id="ejemplo-navegador" />);
+    render(<Flujo herramienta={ejemploNavegador} />);
     expect(screen.getByRole("status").getAttribute("aria-live")).toBe("polite");
     expect(screen.getByRole("alert")).toBeTruthy();
   });
