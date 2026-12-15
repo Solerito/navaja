@@ -75,7 +75,7 @@ jobs:
           python-version: 3.13.18
       # La misma versión exacta de uv que en `apps/api/Dockerfile`, con el
       # sha256 de `uv-x86_64-unknown-linux-gnu.tar.gz` de esa versión.
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: 0.13.11
           checksum: 302504ac093f11a479d0618c2ebacd08ebeae16eb396b95a306a303a1a5ae6e3
