@@ -7,6 +7,8 @@ import pytest
 from navaja_api.ia.errores import ErrorIA
 from navaja_api.ia.limpieza import (
     CARACTERES_MAXIMOS_POR_PAGINA,
+    ETIQUETAS_PERMITIDAS,
+    _bloques,
     limpiar_respuesta,
     unir_paginas,
 )
@@ -107,7 +109,8 @@ def test_una_valla_markdown_sin_cerrar_se_quita() -> None:
 
 def test_conserva_los_bloques_de_codigo_dentro_del_envoltorio() -> None:
     texto = "```markdown\n# Código\n\n```python\nprint(1)\n```\n\nFin\n```"
-    assert limpiar_respuesta(texto) == "# Código\n\n```python\nprint(1)\n```\n\nFin"
+    # El lenguaje del bloque se quita (ver «Bloques de código»).
+    assert limpiar_respuesta(texto) == "# Código\n\n```\nprint(1)\n```\n\nFin"
 
 
 def test_dos_bloques_de_codigo_de_verdad_no_son_un_envoltorio() -> None:
@@ -116,8 +119,7 @@ def test_dos_bloques_de_codigo_de_verdad_no_son_un_envoltorio() -> None:
 
 
 def test_un_bloque_de_codigo_con_lenguaje_no_es_un_envoltorio() -> None:
-    texto = "```python\nprint(1)\n```"
-    assert limpiar_respuesta(texto) == texto
+    assert limpiar_respuesta("```python\nprint(1)\n```") == "```\nprint(1)\n```"
 
 
 @pytest.mark.parametrize(
@@ -173,7 +175,7 @@ def test_una_nota_despues_del_texto_no_se_toca_sin_envoltorio() -> None:
 def test_escapa_el_html_peligroso(peligroso: str) -> None:
     limpio = limpiar_respuesta(f"Texto {peligroso} fin")
     # Ningún `<` que pueda abrir HTML, salvo las etiquetas permitidas sin atributos.
-    sin_permitidas = re.sub(r"</?(?:br|sup|sub|b|i|em|strong|u|s|del|ins|mark|small|kbd)>", "", limpio)
+    sin_permitidas = re.sub(r"</?(?:br|sup|u|mark)>", "", limpio)
     assert re.search(r"<[A-Za-z/!?]", sin_permitidas) is None, limpio
 
 
@@ -188,8 +190,8 @@ def test_el_html_peligroso_en_una_linea_propia_tambien_se_escapa() -> None:
         ("a<br>b", "a<br>b"),
         ("a<br/>b", "a<br>b"),
         ("a<BR />b", "a<br>b"),
-        ("H<sub>2</sub>O y x<sup>2</sup>", "H<sub>2</sub>O y x<sup>2</sup>"),
-        ("<b onclick='alert(1)' style='x'>negrita</b> fin", "<b>negrita</b> fin"),
+        ("x<sup>2</sup> y <u>u</u> y <mark>m</mark>", "x<sup>2</sup> y <u>u</u> y <mark>m</mark>"),
+        ("<u onclick='alert(1)' style='x'>texto</u> fin", "<u>texto</u> fin"),
         ("| a<br>b | c |", "| a<br>b | c |"),
     ],
 )
@@ -200,7 +202,7 @@ def test_conserva_unas_pocas_etiquetas_de_formato_sin_atributos(texto: str, espe
 def test_una_etiqueta_permitida_sola_en_su_linea_se_escapa() -> None:
     # Abriría un bloque HTML que se tragaría las líneas siguientes.
     assert limpiar_respuesta("<br>\n<sup>") == "&lt;br>\n&lt;sup>"
-    assert limpiar_respuesta("> <b>") == "> &lt;b>"
+    assert limpiar_respuesta("> <u>") == "> &lt;u>"
 
 
 @pytest.mark.parametrize(
@@ -248,9 +250,12 @@ def test_las_imagenes_pasan_a_ser_su_texto(texto: str, esperado: str) -> None:
     ("texto", "esperado"),
     [
         # Por referencia: la definición podría estar en otra página. Queda como enlace.
-        ("![Logo][r]\n\n[r]: https://evil.example/x.png", "\\![Logo][r]\n\n[r]: https://evil.example/x.png"),
+        (
+            "![Logo][r]\n\n[r]: https://evil.example/x.png",
+            "\\![Logo][r]\n\n[r]: https://evil.example/x.png",
+        ),
         ("![Logo]", "\\![Logo]"),
-        ("![[imagen.png]]", "\\![[imagen.png]]"),
+        ("![[imagen.png]]", "\\!\\[\\[imagen.png]]"),
         # Una imagen mal formada tampoco puede quedar como imagen.
         ("![Logo](https://evil.example/x.png", "\\![Logo](https://evil.example/x.png"),
     ],
@@ -260,7 +265,7 @@ def test_cualquier_otra_imagen_se_escapa(texto: str, esperado: str) -> None:
 
 
 def test_una_exclamacion_ya_escapada_no_se_toca() -> None:
-    assert limpiar_respuesta(r"\![no es imagen](x)") == r"\![no es imagen](x)"
+    assert limpiar_respuesta(r"\![no es imagen](#x)") == r"\![no es imagen](#x)"
 
 
 def test_tras_una_barra_escapada_si_hay_imagen() -> None:
@@ -312,12 +317,32 @@ def test_los_enlaces_con_esquemas_peligrosos_van_a_almohadilla(destino: str) -> 
     [
         # Un tabulador corta el destino: para CommonMark ya no es un enlace.
         "[pulsa](java\tscript:alert(1))",
-        # `\s` no es un escape: la barra se queda y `java\script` no es un esquema.
-        "[pulsa](java\\script:alert(1))",
     ],
 )
 def test_lo_que_no_llega_a_ser_un_enlace_peligroso_no_se_toca(texto: str) -> None:
     assert limpiar_respuesta(texto) == texto
+
+
+@pytest.mark.parametrize(
+    "destino",
+    [
+        "otra-pagina.md",
+        "../otra/carpeta/nota",
+        "/herramientas/unir",
+        "//evil.example/x",
+        "\\\\evil.example\\x",
+        # `\s` no es un escape: la barra se queda y `java\script` no es un esquema, sino una ruta.
+        "java\\script:alert(1)",
+        "obsidian://open?vault=a&file=b",
+        "www.ejemplo.es",
+    ],
+)
+def test_un_enlace_a_una_ruta_va_a_almohadilla(destino: str) -> None:
+    """El modo Rápido no escribe ningún enlace y la vista previa solo pinta http y https: una
+    ruta (de otra nota, de otro servidor) no tiene sentido en un PDF convertido."""
+    limpio = limpiar_respuesta(f"[pulsa]({destino})")
+    assert re.fullmatch(r"\[pulsa\]\(#\)", limpio), limpio
+    assert limpiar_respuesta(f"[r]: {destino}") == "[r]: #"
 
 
 @pytest.mark.parametrize(
@@ -327,7 +352,6 @@ def test_lo_que_no_llega_a_ser_un_enlace_peligroso_no_se_toca(texto: str) -> Non
         "[web](http://ejemplo.es)",
         "[correo](mailto:a@ejemplo.es)",
         "[teléfono](tel:+34600000000)",
-        "[relativo](otra-pagina.md)",
         "[ancla](#seccion)",
         '[con título](https://ejemplo.es "Título")',
         "[a [b] c](https://ejemplo.es)",
@@ -358,12 +382,15 @@ def test_las_definiciones_de_enlaces_tambien_se_revisan(texto: str, esperado: st
 
 
 def test_dentro_de_un_bloque_de_codigo_no_se_toca_nada() -> None:
-    texto = "Ejemplo:\n\n```html\n<script>alert(1)</script>\n![x](https://e.example/x.png)\n```"
+    texto = (
+        "Ejemplo:\n\n```\n<script>alert(1)</script>\n![x](https://e.example/x.png)\n"
+        "[[nota]] `= 1`\n```"
+    )
     assert limpiar_respuesta(texto) == texto
 
 
 def test_un_bloque_sin_cerrar_se_cierra() -> None:
-    assert limpiar_respuesta("Texto\n```python\nprint(1)") == "Texto\n```python\nprint(1)\n```"
+    assert limpiar_respuesta("Texto\n```\nprint(1)") == "Texto\n```\nprint(1)\n```"
     assert limpiar_respuesta("Texto\n~~~~\nx") == "Texto\n~~~~\nx\n~~~~"
 
 
@@ -400,6 +427,183 @@ def test_el_html_tras_una_etiqueta_sola_y_una_valla_no_escapa() -> None:
 def test_el_codigo_en_linea_tambien_se_escapa() -> None:
     # El precio de no depender de cómo empareja las comillas quien lo pinte.
     assert limpiar_respuesta("Usa `<div>` aquí") == "Usa `&lt;div>` aquí"
+
+
+@pytest.mark.parametrize(
+    ("apertura", "esperada"),
+    [
+        ("```python", "```"),
+        ("```dataviewjs", "```"),
+        ("```dataview", "```"),
+        ("````  tasks extra  ", "````"),
+        ("~~~query", "~~~"),
+        ("```ad-note title: x", "```"),
+        ("```", "```"),
+    ],
+)
+def test_un_bloque_de_codigo_pierde_el_lenguaje(apertura: str, esperada: str) -> None:
+    """Obsidian ejecuta los bloques `dataviewjs` y otros complementos leen los suyos por el
+    lenguaje: el modo Rápido tampoco lo escribe nunca."""
+    valla = esperada[0] * len(esperada)
+    limpio = limpiar_respuesta(f"Antes\n\n{apertura}\ncodigo\n{valla}\n\nDespués")
+    assert limpio == f"Antes\n\n{esperada}\ncodigo\n{valla}\n\nDespués"
+
+
+def test_un_bloque_sin_cerrar_tambien_pierde_el_lenguaje() -> None:
+    assert limpiar_respuesta("```dataviewjs\ndv.view('x')") == "```\ndv.view('x')\n```"
+
+
+# --- Lo que Obsidian enlaza o ejecuta -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("texto", "esperado"),
+    [
+        ("[[nota]]", "\\[\\[nota]]"),
+        ("[[nota|alias]] y [[otra#cabecera]]", "\\[\\[nota|alias]] y \\[\\[otra#cabecera]]"),
+        ("![[archivo.pdf]]", "\\!\\[\\[archivo.pdf]]"),
+        ("[[[nota]]]", "\\[\\[\\[nota]]]"),
+        # Con el primer corchete ya escapado, el segundo también.
+        ("\\[[nota]]", "\\[\\[nota]]"),
+        ("\\\\[[nota]]", "\\\\\\[\\[nota]]"),
+        # Un corchete suelto no es un enlace de Obsidian ni se toca.
+        ("[1] y [2]", "[1] y [2]"),
+        ("[a][b] [c]", "[a][b] [c]"),
+    ],
+)
+def test_los_enlaces_internos_de_obsidian_se_escapan(texto: str, esperado: str) -> None:
+    assert limpiar_respuesta(texto) == esperado
+
+
+def test_no_queda_ningun_par_de_corchetes_sin_escapar() -> None:
+    for texto in ("[[a]]", "![[a]]", "x[[a]]y", "[[[[a]]]]", "\\[[a]]", "[[a]](https://e.es)"):
+        limpio = limpiar_respuesta(texto)
+        # `[[` sin una barra de escape (impar) delante del primero ni del segundo.
+        assert re.search(r"(?<!\\)(?:\\\\)*\[\[", limpio) is None, (texto, limpio)
+        assert re.search(r"\[(?<!\\\[)\[", limpio) is None, (texto, limpio)
+
+
+@pytest.mark.parametrize(
+    ("texto", "esperado"),
+    [
+        ("`= this.file.name`", "\\`= this.file.name`"),
+        ("`$= dv.pages().length`", "\\`$= dv.pages().length`"),
+        ("`  = x`", "\\`  = x`"),
+        ("`\n= x`", "\\`\n= x`"),
+        ("``= x``", "\\`\\`= x``"),
+        ("``  $= x ``", "\\`\\`  $= x ``"),
+        # Un acento ya escapado no se vuelve a escapar: `\\`` sería una barra y un acento activo.
+        ("\\`= x`", "\\`= x`"),
+        ("\\\\`= x`", "\\\\\\`= x`"),
+        # Código en línea normal: no se toca.
+        ("Usa `x` y ``y`` y `a = b`", "Usa `x` y ``y`` y `a = b`"),
+    ],
+)
+def test_el_codigo_en_linea_de_dataview_se_escapa(texto: str, esperado: str) -> None:
+    assert limpiar_respuesta(texto) == esperado
+
+
+def test_ningun_acento_grave_abre_codigo_que_empiece_por_igual() -> None:
+    """Sin importar cómo empareje los acentos quien lo pinte: ninguna serie de acentos sin
+    escapar va seguida de `=` o `$=`."""
+    textos = (
+        "`a` `= b` `c`",
+        "`a`= b`",
+        "`x\\` `= b`",
+        "``a` `= b` ``",
+        "`a`\n`$= x`",
+        "uno `\n\n= x`",
+    )
+    for texto in textos:
+        limpio = limpiar_respuesta(texto)
+        assert re.search(r"(?<!\\)(?:\\\\)*`\s*\$?=", limpio) is None, (texto, limpio)
+
+
+@pytest.mark.parametrize(
+    "texto",
+    ["---\ntitle: x\n---\n# T", "---", "----\nx", "---  \nx", "\n\n---\ntags: [a]\n---\nTexto"],
+)
+def test_una_pagina_que_empieza_por_tres_guiones_no_abre_propiedades(texto: str) -> None:
+    limpio = limpiar_respuesta(texto)
+    assert limpio.startswith("\\-")
+    assert not re.match(r"-{3,}[ \t]*(\n|$)", limpio)
+
+
+@pytest.mark.parametrize(
+    "texto", ["Texto\n---\nx", "# T\n\n---", "--- no es una línea sola", "-- x"]
+)
+def test_los_tres_guiones_que_no_estan_al_principio_se_dejan(texto: str) -> None:
+    assert limpiar_respuesta(texto) == texto
+
+
+def test_los_tres_guiones_tras_el_preambulo_tambien_se_escapan() -> None:
+    assert (
+        limpiar_respuesta("Aquí tienes la página en Markdown:\n\n---\na: b\n---")
+        == "\\---\na: b\n---"
+    )
+
+
+def test_los_no_caracteres_de_unicode_se_quitan() -> None:
+    marcas = "".join(chr(c) for c in (0xFDD0, 0xFDD1, 0xFDD2, 0xFDD3, 0xFDEF, 0xFFFE, 0xFFFF))
+    assert limpiar_respuesta(f"a{marcas}b") == "ab"
+
+
+def test_las_etiquetas_permitidas_son_las_del_modo_rapido() -> None:
+    """Misma lista que `rapido._ETIQUETA_PERMITIDA` (`<br>`, `<sup>`, `<u>`, `<mark>` y los
+    cierres de las tres últimas) y que pinta la vista previa."""
+    from navaja_api.herramientas.pdf_a_markdown import rapido
+
+    posibles = [f"<{n}>" for n in ETIQUETAS_PERMITIDAS] + [f"</{n}>" for n in ETIQUETAS_PERMITIDAS]
+    como_rapido = {t for t in posibles if rapido._ETIQUETA_PERMITIDA.fullmatch(t)}
+    for etiqueta in sorted(como_rapido):
+        assert limpiar_respuesta(f"a {etiqueta} b") == f"a {etiqueta} b"
+    for etiqueta in sorted(set(posibles) - como_rapido):
+        assert limpiar_respuesta(f"a {etiqueta} b") == f"a &lt;{etiqueta[1:]} b"
+    # Y ninguna otra: no hay etiqueta que Rápido deje y esta limpieza no.
+    for nombre in ("b", "i", "em", "strong", "sub", "s", "del", "ins", "small", "kbd"):
+        assert nombre not in ETIQUETAS_PERMITIDAS
+        assert not rapido._ETIQUETA_PERMITIDA.fullmatch(f"<{nombre}>")
+
+
+@pytest.mark.parametrize(
+    ("texto", "esperado"),
+    [("a</br>b", "a&lt;/br>b"), ("a<sup/>b", "a&lt;sup/>b"), ("a<u />b", "a&lt;u />b")],
+)
+def test_una_etiqueta_mal_cerrada_se_escapa(texto: str, esperado: str) -> None:
+    assert limpiar_respuesta(texto) == esperado
+
+
+HOSTILES = (
+    "![x](https://evil.example/p.png)\n[[Nota]] ![[secreto.md]]\n<img src=x onerror=1>",
+    "---\nbanner: https://evil.example\n---\n```dataviewjs\ndv.view('x')\n```\n`$= 1` `= 2`",
+    "[a](obsidian://open?vault=x) [b](javascript:1) [c](file:///x) [d](../nota) <b>x</b>",
+    "<think>x</think><script>1</script> <!-- c --> <? x ?> <![CDATA[x]]>",
+    "```dataview\nTABLE x\n```\n  ```\n> ~~~tasks\n- ```query",
+)
+
+
+@pytest.mark.parametrize("texto", HOSTILES)
+def test_la_salida_no_tiene_nada_activo_que_el_modo_rapido_no_tendria(texto: str) -> None:
+    """Fuera de los bloques de código (que van sin lenguaje): sin imágenes, sin enlaces internos
+    de Obsidian, sin consultas de Dataview, sin propiedades, sin HTML salvo las etiquetas del
+    modo Rápido, y los enlaces solo a http, https, mailto, tel o un ancla."""
+    try:
+        limpio = limpiar_respuesta(texto)
+    except ErrorIA:
+        return
+    fuera = "\n".join(bloque for es_codigo, bloque in _bloques(limpio) if not es_codigo)
+    assert re.search(r"(?<!\\)(?:\\\\)*!\[", fuera) is None
+    assert re.search(r"(?<!\\)(?:\\\\)*\[\[", fuera) is None
+    assert re.search(r"(?<!\\)(?:\\\\)*`\s*\$?=", fuera) is None
+    assert not re.match(r"-{3,}[ \t]*(\n|$)", limpio)
+    sin_permitidas = re.sub(r"</?(?:br|sup|u|mark)>|<(?:https?|mailto):[^<>\s]*>", "", fuera)
+    assert re.search(r"<[A-Za-z/!?]", sin_permitidas) is None
+    for destino in re.findall(r"\]\(\s*<?([^)\s>]*)", fuera):
+        assert re.match(r"(?:https?:|mailto:|tel:|#)", destino, re.IGNORECASE) or destino == ""
+    for linea in limpio.split("\n"):
+        apertura = re.fullmatch(r"(`{3,}|~{3,})(.*)", linea)
+        if apertura is not None and apertura.group(1)[0] == "`" and "`" not in apertura.group(2):
+            assert apertura.group(2) == "", linea
 
 
 # --- Tope de longitud -----------------------------------------------------------------------

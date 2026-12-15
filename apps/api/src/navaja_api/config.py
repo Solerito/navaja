@@ -35,8 +35,9 @@ CADUCIDAD_S_POR_DEFECTO = BORRADO_MAXIMO_S - INTERVALO_LIMPIEZA_S_POR_DEFECTO
 NombreProveedor = Literal["nvidia", "gemini"]
 PROVEEDORES: tuple[NombreProveedor, ...] = get_args(NombreProveedor)
 
-# Provisionales: los modelos se eligen con una clave real en la tarea 15. Se cambian sin tocar
-# el código con NAVAJA_NVIDIA_MODELO y NAVAJA_GEMINI_MODELO.
+# Provisionales: los modelos se elegirán con una clave real en la tarea 15 (aparcada), así que
+# ninguno está elegido. Se cambian sin tocar el código con NAVAJA_NVIDIA_MODELO y
+# NAVAJA_GEMINI_MODELO.
 NVIDIA_URL_POR_DEFECTO = "https://integrate.api.nvidia.com/v1"
 NVIDIA_MODELO_POR_DEFECTO = "meta/llama-3.2-90b-vision-instruct"
 GEMINI_URL_POR_DEFECTO = "https://generativelanguage.googleapis.com/v1beta"
@@ -141,6 +142,11 @@ class ConfigIA:
         if self.tiempo_pagina_s > self.tiempo_total_s:
             raise ValueError("El tiempo de una página no puede pasar del tiempo total.")
 
+    @property
+    def con_clave(self) -> bool:
+        """Si hay alguna clave, es decir, si el modo Preciso se ofrece."""
+        return self.nvidia_clave is not None or self.gemini_clave is not None
+
 
 @dataclass(frozen=True)
 class Config:
@@ -189,7 +195,9 @@ class Config:
             raise ValueError(
                 f"La caducidad más el intervalo de limpieza no puede pasar de {BORRADO_MAXIMO_S} s."
             )
-        if self.ia.tiempo_total_s > self.caducidad_s:
+        # Solo si el modo Preciso se ofrece: sin claves, sus tiempos no se usan y no deben
+        # impedir una configuración del servidor que es válida.
+        if self.ia.con_clave and self.ia.tiempo_total_s > self.caducidad_s:
             raise ValueError("El tiempo total del modo Preciso no puede pasar de la caducidad.")
 
 

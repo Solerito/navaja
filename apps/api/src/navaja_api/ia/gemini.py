@@ -1,7 +1,8 @@
 """Gemini: API de Google (`generativelanguage.googleapis.com`), `generateContent`.
 
 La clave va en la cabecera `x-goog-api-key`, nunca en la URL. El modelo es provisional hasta
-la prueba con clave real (tarea 15).
+la prueba con clave real (tarea 15, aparcada): no está elegido. Se cambia con
+NAVAJA_GEMINI_MODELO.
 """
 
 import base64

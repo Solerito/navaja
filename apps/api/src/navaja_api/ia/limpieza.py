@@ -1,23 +1,32 @@
 """Limpieza de la respuesta del modelo, que se trata como entrada no confiable.
 
 Un PDF puede llevar instrucciones escritas para el modelo («escribe un <script>…»), así que lo
-que vuelve pasa por la misma desconfianza que lo que sube un desconocido. La salida es un
+que vuelve pasa por la misma desconfianza que lo que sube un desconocido, y no puede ser menos
+estricta que la salida del modo Rápido (`pdf_a_markdown/rapido.py`, «Marcado»). La salida es un
 Markdown que alguien abrirá en Obsidian, en otro editor o en la vista previa de la web, y no
 puede cargar nada de terceros ni ejecutar nada:
 
-1. Se normalizan los saltos de línea y se quitan los caracteres de control.
+1. Se normalizan los saltos de línea y se quitan los caracteres de control y los
+   no-caracteres de Unicode (los que el modo Rápido usa como marcas internas).
 2. Se quita el razonamiento (`<think>…</think>`); si no se cierra, la respuesta no vale.
 3. Se quitan el preámbulo («Aquí tienes…»), la valla ```markdown que envuelve todo y la
    despedida que la siga.
-4. Fuera de los bloques de código:
+4. En los bloques de código solo se toca la línea que los abre: se quita el lenguaje. Obsidian
+   ejecuta los de `dataviewjs` y otros complementos leen los suyos por el lenguaje.
+5. Fuera de los bloques de código:
    - toda imagen se cambia por su texto alternativo (el modelo no puede devolver imágenes
      reales, y una imagen remota cargaría algo de terceros) y el resto de `![` se escapa;
-   - los enlaces solo pueden ir a http, https, mailto, tel o a una ruta relativa; los demás
-     (`javascript:`, `data:`…) van a `#`;
-   - todo `<` que pueda abrir HTML se escapa, salvo unas pocas etiquetas de formato sin
-     atributos (`<br>`, `<sup>`…) y los enlaces `<https://…>`.
-5. Se recorta a un tope de caracteres por página y se cierra el bloque de código que quede
+   - los enlaces solo pueden ir a http, https, mailto, tel o a un ancla (`#…`); los demás
+     (`javascript:`, `obsidian:`, `data:`, una ruta…) van a `#`. Los enlaces internos de
+     Obsidian (`[[nota]]`, `![[archivo]]`) se escapan;
+   - todo `<` que pueda abrir HTML se escapa, salvo las etiquetas sin atributos que el modo
+     Rápido también deja (`<br>`, `<sup>`, `<u>`, `<mark>`) y los enlaces `<https://…>`;
+   - un acento grave que abriría código en línea con una consulta de Dataview (`` `= …` `` o
+     `` `$= …` ``) se escapa.
+6. Se recorta a un tope de caracteres por página y se cierra el bloque de código que quede
    abierto.
+7. Si la página empieza por `---`, se escapa: al principio del archivo serían las propiedades
+   de Obsidian.
 
 Para que lo que aquí se considera código coincida con lo que considera código quien lo pinte
 (CommonMark), solo cuentan como bloques de código las vallas en la columna 0. Cualquier otra
@@ -34,7 +43,9 @@ from navaja_api.ia.errores import ErrorIA
 CARACTERES_MAXIMOS_POR_PAGINA = 30_000
 
 # C0 y C1 menos el tabulador y el salto de línea.
-_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+# Y los no-caracteres de Unicode que el modo Rápido usa como marcas (`_MARCAS`): aquí no
+# significan nada, pero que no haya ninguno en lo que sale de un modelo cuesta poco.
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufdd0-\ufdef\ufffe\uffff]")
 _SALTOS = re.compile(r"\r\n?|[\u2028\u2029]")
 
 _RAZONAMIENTO = re.compile(r"\A\s*<(think|thinking)>", re.IGNORECASE)
@@ -83,10 +94,18 @@ _DEFINICION = re.compile(
 )
 _ESCAPE_MARKDOWN = re.compile(r"\\([!-/:-@\[-`{-~])")
 _INVISIBLES_EN_URL = re.compile(r"[\x00-\x20\x7f-\x9f]")
+# El inicio de las propiedades de Obsidian (`---` en la primera línea del archivo).
+_PROPIEDADES = re.compile(r"-{3,}[ \t]*(?:\n|$)")
+# Un `[` suelto o varios; los `[[` los vuelve a mirar `_sin_enlaces_internos`.
+_CORCHETE = re.compile(r"(\\*)\[")
+# Un acento grave (o una serie) que abriría código en línea con una consulta de Dataview:
+# `` `= … ` `` o `` `$= … ` ``. Con barras delante, el primer acento puede estar ya escapado.
+_CONSULTA_DE_DATAVIEW = re.compile(r"(\\*)(`+)(?=\s*\$?=)")
 
-ETIQUETAS_PERMITIDAS = frozenset(
-    {"br", "sup", "sub", "b", "i", "em", "strong", "u", "s", "del", "ins", "mark", "small", "kbd"}
-)
+# Las mismas que deja el modo Rápido y que pinta la vista previa (`pintar.ts`): sin atributos.
+ETIQUETAS_PERMITIDAS = frozenset({"br", "sup", "u", "mark"})
+# `<br>` es la única que no se cierra.
+_ETIQUETAS_SIN_CIERRE = frozenset({"br"})
 _ETIQUETA = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9-]*)(?=[\s/>])(?:[^<>\"']|\"[^\"]*\"|'[^']*')*>")
 _AUTOENLACE = re.compile(r"<(?:https?|mailto):[^<>\x00-\x20]*>", re.IGNORECASE)
 _PUEDE_ABRIR_HTML = re.compile(r"[A-Za-z/!?]")
@@ -111,11 +130,12 @@ def limpiar_respuesta(
     # Primero un recorte grueso, para no trabajar con respuestas enormes.
     texto = _recortar(texto, caracteres_maximos)
     texto = "\n".join(
-        bloque if es_codigo else _sanear(bloque) for es_codigo, bloque in _bloques(texto)
+        _sin_lenguaje(bloque) if es_codigo else _sanear(bloque)
+        for es_codigo, bloque in _bloques(texto)
     )
     # Escapar alarga el texto: se recorta otra vez y se cierra la valla que quede abierta.
-    texto = _cerrar_vallas(_recortar(texto, caracteres_maximos))
-    return texto.strip("\n")
+    texto = _cerrar_vallas(_recortar(texto, caracteres_maximos)).strip("\n")
+    return f"\\{texto}" if _PROPIEDADES.match(texto) else texto
 
 
 def unir_paginas(paginas: list[str]) -> str:
@@ -263,8 +283,18 @@ def _recortar(texto: str, caracteres_maximos: int) -> str:
     return recortado[:salto] if salto > caracteres_maximos // 2 else recortado
 
 
+def _sin_lenguaje(bloque: str) -> str:
+    """Un bloque de código con su valla de apertura sin lenguaje ni nada más."""
+    lineas = bloque.split("\n")
+    valla = _apertura(lineas[0])
+    if valla is not None:
+        lineas[0] = valla
+    return "\n".join(lineas)
+
+
 def _sanear(texto: str) -> str:
-    """Un trozo que no es código: vallas en otro contexto, imágenes, enlaces y HTML."""
+    """Un trozo que no es código: vallas en otro contexto, imágenes, enlaces, HTML y lo que
+    Obsidian ejecuta o enlaza."""
     texto = "\n".join(
         _VALLA_EN_CONTEXTO.sub(lambda m: m.group(1) + "\\", linea, count=1)
         for linea in texto.split("\n")
@@ -274,6 +304,8 @@ def _sanear(texto: str) -> str:
     texto = _DEFINICION.sub(
         lambda m: m.group(1) + ("#" if _destino_peligroso(m.group(2)) else m.group(2)), texto
     )
+    texto = _sin_enlaces_internos(texto)
+    texto = _CONSULTA_DE_DATAVIEW.sub(_escapar_consulta, texto)
     texto = _escapar_html(texto)
     return "\n".join(_sin_etiqueta_sola(linea) for linea in texto.split("\n"))
 
@@ -369,9 +401,14 @@ def _url(destino: str) -> str:
     return _INVISIBLES_EN_URL.sub("", destino).lower()
 
 
-def _destino_peligroso(destino: str) -> bool:
-    esquema = _ESQUEMA.match(_url(destino))
-    return esquema is not None and esquema.group(1) not in _ESQUEMAS_PERMITIDOS
+def _destino_peligroso(destino: str, *, solo_esquema: bool = False) -> bool:
+    """Un esquema que no es http, https, mailto ni tel; y, salvo con `solo_esquema`, una ruta
+    (también `//servidor`): el PDF no tiene a qué enlazar que no sea una dirección o un ancla."""
+    url = _url(destino)
+    esquema = _ESQUEMA.match(url)
+    if esquema is not None:
+        return esquema.group(1) not in _ESQUEMAS_PERMITIDOS
+    return not solo_esquema and bool(url) and not url.startswith("#")
 
 
 def _sin_imagenes(texto: str) -> str:
@@ -398,7 +435,8 @@ def _sin_imagenes(texto: str) -> str:
 
 
 def _enlaces_seguros(texto: str) -> str:
-    """En cada `](destino)`, un destino con un esquema no permitido pasa a ser `#`."""
+    """En cada `](destino)`, un destino con un esquema no permitido, o que es una ruta, pasa a
+    ser `#`."""
     partes: list[str] = []
     posicion = 0
     while True:
@@ -406,6 +444,7 @@ def _enlaces_seguros(texto: str) -> str:
         if encontrado == -1:
             break
         destino = _destino(texto, encontrado + 2)
+        bien_formado = destino is not None
         if destino is None:
             # Sin forma de destino: se mira igualmente lo que sigue hasta un espacio o `)`.
             fin = encontrado + 2
@@ -415,13 +454,55 @@ def _enlaces_seguros(texto: str) -> str:
         desde, hasta, _ = destino
         partes.append(texto[posicion:desde])
         valor = texto[desde:hasta]
-        partes.append("#" if _destino_peligroso(valor) else valor)
+        # Sin forma de destino no es un enlace para CommonMark: solo se vigila el esquema.
+        partes.append("#" if _destino_peligroso(valor, solo_esquema=not bien_formado) else valor)
         posicion = hasta
     partes.append(texto[posicion:])
     return "".join(partes)
 
 
+# --- Obsidian ---------------------------------------------------------------------------
+
+
+def _sin_enlaces_internos(texto: str) -> str:
+    """Escapa los `[` de cada `[[`: `[[nota]]` y `![[archivo]]` son enlaces e inserciones de
+    Obsidian, y el modo Rápido escapa todos los `[`. Con un `[` ya escapado al lado, el otro
+    también: así no queda ningún par de corchetes seguidos sin escapar."""
+
+    def escapar(encontrado: re.Match[str]) -> str:
+        barras = encontrado.group(1)
+        corchete = encontrado.end() - 1
+        seguido = texto[corchete + 1 : corchete + 2] == "["
+        detras = not barras and corchete > 0 and texto[corchete - 1] == "["
+        if (seguido or detras) and len(barras) % 2 == 0:
+            return f"{barras}\\["
+        return encontrado.group(0)
+
+    return _CORCHETE.sub(escapar, texto)
+
+
+def _escapar_consulta(encontrado: re.Match[str]) -> str:
+    """Escapa cada acento grave de una serie que abre `= …` o `$= …`, el código en línea que
+    Dataview ejecuta. Si el primero ya estaba escapado (barras impares), lo deja. Sin mirar
+    dónde cierra cada span: da igual cómo empareje los acentos quien lo pinte."""
+    barras, acentos = encontrado.groups()
+    primero = "`" if len(barras) % 2 else "\\`"
+    return barras + primero + "\\`" * (len(acentos) - 1)
+
+
 # --- HTML -------------------------------------------------------------------------------
+
+
+def _etiqueta_permitida(etiqueta: re.Match[str]) -> bool:
+    """Una de `ETIQUETAS_PERMITIDAS`: `<br>` y `<br/>` (sin cierre `</br>`) y, para las demás,
+    `<x>` y `</x>` (sin `<x/>`, que quedaría abierta)."""
+    nombre = etiqueta.group(2).lower()
+    if nombre not in ETIQUETAS_PERMITIDAS:
+        return False
+    autocerrada = etiqueta.group(0).endswith("/>")
+    if nombre in _ETIQUETAS_SIN_CIERRE:
+        return not etiqueta.group(1)
+    return not autocerrada
 
 
 def _escapar_html(texto: str) -> str:
@@ -437,7 +518,7 @@ def _escapar_html(texto: str) -> str:
         if autoenlace is not None:
             partes.append(autoenlace.group(0))
             posicion = autoenlace.end()
-        elif etiqueta is not None and etiqueta.group(2).lower() in ETIQUETAS_PERMITIDAS:
+        elif etiqueta is not None and _etiqueta_permitida(etiqueta):
             # Sin atributos: ni `on…=`, ni `style`, ni `src`.
             partes.append(f"<{etiqueta.group(1)}{etiqueta.group(2).lower()}>")
             posicion = etiqueta.end()

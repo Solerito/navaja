@@ -1,7 +1,7 @@
 """Envío página a página: llama al proveedor con cada página, de una en una, informa del
 progreso, respeta el tiempo máximo de la conversión y se puede cancelar.
 
-No renderiza el PDF: recibe las páginas ya hechas (llegará con PyMuPDF en la tarea 12). Es
+No renderiza el PDF: recibe las páginas ya hechas (las renderiza la tarea 17, con PyMuPDF). Es
 síncrono y bloquea mientras espera al proveedor: desde el bucle de eventos del servidor se
 llama con `asyncio.to_thread`, y se cancela con el `threading.Event`.
 

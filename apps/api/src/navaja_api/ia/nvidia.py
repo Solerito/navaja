@@ -1,6 +1,7 @@
 """NVIDIA: API compatible con la de OpenAI (`integrate.api.nvidia.com`), modelo de visión.
 
-El modelo y la URL base son provisionales hasta la prueba con clave real (tarea 15).
+El modelo y la URL base son provisionales hasta la prueba con clave real (tarea 15, aparcada):
+el modelo no está elegido. Se cambia con NAVAJA_NVIDIA_MODELO.
 """
 
 import base64

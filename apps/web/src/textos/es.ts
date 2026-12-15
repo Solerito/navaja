@@ -315,6 +315,12 @@ export const textos = {
     "sin-memoria": `Este dispositivo se ha quedado sin memoria al procesar los archivos. Prueba ${consejos.memoria}`,
     "opciones-no-validas":
       "Las opciones elegidas no son válidas para esta herramienta.",
+    "ia-no-disponible":
+      "El servicio de IA no está disponible ahora mismo. Vuelve a intentarlo más tarde.",
+    "ia-cupo-agotado":
+      "El servicio de IA ha llegado a su límite de uso por ahora. Vuelve a intentarlo más tarde.",
+    "ia-respuesta-no-valida":
+      "El servicio de IA ha devuelto una respuesta que no se ha podido usar. Vuelve a intentarlo.",
     cancelado: "Se ha cancelado el proceso.",
     desconocido: "Algo ha fallado al procesar el archivo. Vuelve a intentarlo.",
     "tiempo-agotado":

@@ -278,7 +278,9 @@ def test_gemini_rechaza_respuestas_raras(servidor: ServidorFalso, datos: object)
         (503, "ia-no-disponible"),
     ],
 )
-def test_los_estados_de_error_se_traducen(servidor: ServidorFalso, estado: int, codigo: str) -> None:
+def test_los_estados_de_error_se_traducen(
+    servidor: ServidorFalso, estado: int, codigo: str
+) -> None:
     servidor.responder = _json({"error": "x"}, estado=estado)
     with pytest.raises(ErrorIA) as error:
         _nvidia(servidor).convertir_pagina(_pagina(), limite=_limite())
