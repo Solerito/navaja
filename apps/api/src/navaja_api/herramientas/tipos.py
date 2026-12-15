@@ -22,6 +22,10 @@ CodigoError = Literal[
     "pdf-escaneado",
     "opciones-no-validas",
     "tiempo-agotado",
+    # Del proveedor de IA del modo Preciso (`navaja_api.ia`).
+    "ia-no-disponible",
+    "ia-cupo-agotado",
+    "ia-respuesta-no-valida",
     "desconocido",
 ]
 
@@ -50,6 +54,9 @@ MENSAJES: dict[CodigoError, str] = {
     "pdf-escaneado": "El PDF es un escaneado: sus páginas son imágenes sin texto que leer.",
     "opciones-no-validas": "Las opciones no son válidas para la herramienta.",
     "tiempo-agotado": "La herramienta ha pasado de su tiempo máximo.",
+    "ia-no-disponible": "El proveedor de IA no está disponible.",
+    "ia-cupo-agotado": "El proveedor de IA no admite más peticiones por ahora.",
+    "ia-respuesta-no-valida": "El proveedor de IA ha devuelto una respuesta que no se puede usar.",
     "desconocido": "La herramienta ha fallado.",
 }
 

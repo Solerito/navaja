@@ -38,6 +38,15 @@ export type CodigoError =
   /** El navegador se ha quedado sin memoria (archivos demasiado grandes para el equipo). */
   | "sin-memoria"
   | "opciones-no-validas"
+  /**
+   * Del proveedor de IA del modo Preciso: no hay clave, no responde, responde
+   * con un error o tarda demasiado.
+   */
+  | "ia-no-disponible"
+  /** El proveedor de IA no admite más peticiones por ahora (límite de uso). */
+  | "ia-cupo-agotado"
+  /** El proveedor de IA responde, pero con algo que no se puede usar. */
+  | "ia-respuesta-no-valida"
   | "cancelado"
   | "desconocido"
   // Del sistema de trabajos del servidor.
